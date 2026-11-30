@@ -129,6 +129,45 @@ describe("DemoPage: layout", () => {
   });
 });
 
+describe("DemoPage: tabs", () => {
+  const tab = (name) => screen.getByRole("tab", { name });
+  const renderSettled = () => act(async () => { renderPage(); });
+  const paneOff = (id) => document.getElementById(id).classList.contains("dm-pane--off");
+
+  it("starts on the Summary tab with the Q&A pane hidden", async () => {
+    await renderSettled();
+    expect(tab("Summary")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Meeting Q&A")).toHaveAttribute("aria-selected", "false");
+    expect(paneOff("dm-pane-summary")).toBe(false);
+    expect(paneOff("dm-pane-ask")).toBe(true);
+  });
+
+  it("the Meeting Q&A tab shows the Ask pane and hides the summary pane", async () => {
+    await renderSettled();
+    fireEvent.click(tab("Meeting Q&A"));
+    expect(tab("Meeting Q&A")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Summary")).toHaveAttribute("aria-selected", "false");
+    expect(paneOff("dm-pane-ask")).toBe(false);
+    expect(paneOff("dm-pane-summary")).toBe(true);
+  });
+
+  it("the Summary tab brings the summary pane back", async () => {
+    await renderSettled();
+    fireEvent.click(tab("Meeting Q&A"));
+    fireEvent.click(tab("Summary"));
+    expect(tab("Summary")).toHaveAttribute("aria-selected", "true");
+    expect(paneOff("dm-pane-summary")).toBe(false);
+    expect(paneOff("dm-pane-ask")).toBe(true);
+  });
+
+  it("the Ask this meeting link in the header opens the Q&A tab", async () => {
+    await renderSettled();
+    fireEvent.click(screen.getByRole("link", { name: "Ask this meeting" }));
+    expect(tab("Meeting Q&A")).toHaveAttribute("aria-selected", "true");
+    expect(paneOff("dm-pane-ask")).toBe(false);
+  });
+});
+
 describe("DemoPage: without Firebase configuration", () => {
   beforeEach(() => { h.configured = false; });
 

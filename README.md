@@ -33,11 +33,6 @@ AI summaries and "Ask this meeting" no longer run on the Hoovik server. They now
 - New `firebase` dependency, lazily initialised and optional: with no `VITE_FIREBASE_*` variables the app builds and works and the AI features show a "not set up" notice. Firebase App Check is supported (reCAPTCHA, or a debug token on localhost only).
 - Large new vitest suite with coverage thresholds. CI now runs the frontend tests with coverage, builds with no Firebase variables set, and also runs on `feat/**` pushes.
 
-**Docs**
-- New `docs/hybrid-*.md` notes covering architecture, privacy model, benchmarking, the demo script and the Groq removal.
-
-> **Migration:** old server-side RAG data is not deleted automatically. See [`docs/hybrid-rag-notes.md`](docs/hybrid-rag-notes.md) for the MongoDB, Redis and BullMQ clean-up commands.
-
 ---
 
 <div align="center">
