@@ -1,3 +1,45 @@
+## 🆕 What PR #96 introduced
+
+**feat: add Firebase AI Logic hybrid inference for meeting summaries and Q&A** ([#96](https://github.com/AnupamKumar-1/Hoovik/pull/96)) — 203 files changed, +24,064 / −3,344.
+
+AI summaries and "Ask this meeting" no longer run on the Hoovik server. They now run **in the browser** with Firebase AI Logic hybrid inference: on-device (Gemma in Chrome) when possible, and in the cloud (Google Gemini) only under the privacy policy the person chose.
+
+**AI moved from the server to the browser**
+- Summaries are generated client-side (`frontend/src/ai/services/`) and the server only stores the finished result.
+- "Ask this meeting" is now on-device RAG: the transcript is split into passages in the browser, the model picks the relevant ones, an answer is written from them, and every quote is verified against the transcript. Chat history lives in the browser's IndexedDB.
+- NLP-vs-live emotion discrepancies are found by local rules (`discrepancy.js`); live emotion readings never leave the browser.
+- The server no longer calls any AI provider: Groq, Nomic and BullMQ are gone.
+
+**Privacy controls**
+- Four policies: *Local only*, *Local, ask before cloud* (default), *Local, fall back to cloud*, and *Cloud*. A single policy gate approves every model call, and the source that actually ran is audited afterwards.
+- Cloud runs send redacted text only (emails, links, amounts, phone numbers, ids, names), shown in a consent dialog with a redaction preview. If redaction fails, the run is refused.
+- A transcript can be marked **confidential** (`privacy` field, `PATCH /api/v1/transcripts/:id/privacy`); a cloud run is then never offered for it.
+- A **privacy receipt** (network witness) records which destinations a run contacted, and a provenance badge shows whether a result was made on-device or in the cloud.
+- A rule-based sensitivity estimate preselects *Local only* for highly sensitive transcripts.
+
+**Output quality**
+- Validator that grounds action-item owners and deadlines in the transcript, plus evidence quotes with click-to-jump to the matching moment.
+- Golden test meetings and a metrics table with CSV export.
+
+**Public demo**
+- New `/demo` page (no sign-in): sample transcripts or pasted text, the same summary flow, live metrics. A stale login token no longer redirects visitors away from it.
+
+**Backend**
+- Removed `POST /api/v1/transcripts/:id/summary`, all of `/api/v1/rag`, the RAG controller, service, routes and models, the `bullmq` dependency, and `GROQ_API_KEY`, `NOMIC_API_KEY` and `AI_SUMMARY_RATE_LIMIT_*`.
+- Added `PATCH /api/v1/transcripts/:id/summary`, which sanitises the browser-made summary and requires provenance, rate-limited by `CLIENT_SUMMARY_RATE_LIMIT_MAX` (default 30 per hour), and `PATCH /api/v1/transcripts/:id/privacy`.
+- Guard tests fail if a server-side AI provider path is reintroduced.
+
+**Frontend and CI**
+- New `firebase` dependency, lazily initialised and optional: with no `VITE_FIREBASE_*` variables the app builds and works and the AI features show a "not set up" notice. Firebase App Check is supported (reCAPTCHA, or a debug token on localhost only).
+- Large new vitest suite with coverage thresholds. CI now runs the frontend tests with coverage, builds with no Firebase variables set, and also runs on `feat/**` pushes.
+
+**Docs**
+- New `docs/hybrid-*.md` notes covering architecture, privacy model, benchmarking, the demo script and the Groq removal.
+
+> **Migration:** old server-side RAG data is not deleted automatically. See [`docs/hybrid-rag-notes.md`](docs/hybrid-rag-notes.md) for the MongoDB, Redis and BullMQ clean-up commands.
+
+---
+
 <div align="center">
 
 <br/>
@@ -396,8 +438,8 @@ graph TD
 |---|---|---|---|
 | **Frontend** | React SPA | Render | UI, WebRTC, emotion capture, chat, transcript viewer |
 | **Backend** | Node.js / Express + Socket.IO | Render | Signalling, auth, room management, transcript storage |
-| **Emotion Service** | Python / FastAPI + Socket.IO | Azure | Real-time multimodal emotion inference |
-| **Transcript Service** | Python / FastAPI | Azure | Post-meeting ASR, per-segment emotion, callback delivery |
+| **Emotion Service** | Python / FastAPI + Socket.IO | Google Cloud | Real-time multimodal emotion inference |
+| **Transcript Service** | Python / FastAPI | Google Cloud | Post-meeting ASR, per-segment emotion, callback delivery |
 
 ### Transports
 
