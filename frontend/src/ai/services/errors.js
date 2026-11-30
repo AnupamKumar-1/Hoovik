@@ -1,6 +1,6 @@
 // Error classification for model calls. Pure logic, no SDK imports.
 //
-// Shapes below were observed in Part 1 (docs/hybrid-part1-findings.md) or read from the installed
+// Shapes below were observed in an on-device Chrome spike or read from the installed
 // Firebase AI SDK (AIError.code is the bare code, e.g. "unsupported"; the message carries "(ai/<code>)"):
 //   QuotaExceededError (DOMException)  "The input is too large."
 //   InvalidStateError  (DOMException)  "The model execution session has been destroyed."

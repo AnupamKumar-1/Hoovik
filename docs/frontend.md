@@ -229,7 +229,7 @@ Note: `ICE_CONFIG` in `meetConfig.js` uses only `VITE_TURN_*` prefixed variables
 | `GET /api/v1/transcript-requests/mine` | `home.jsx` | Load requests submitted by authenticated user |
 | `PATCH /api/v1/transcript-requests/:id/resolve` | `home.jsx` | Host approves or denies a transcript request |
 | `PATCH /api/v1/transcripts/:id/summary` | `TranscriptViewer.jsx` (via `ai/services/summaryApi.js`) | Saves a summary made in the browser with Firebase AI Logic. Live emotion readings (`emotions:<code>`, `emotionNames:<code>`) are read from `localStorage` and compared with speech emotion on the device; they are never sent. The `discrepancies` array is rendered inline in the OVERVIEW block. |
-| _(no request)_ | `AskMeetingPanel.jsx` (via `hooks/useAskMeeting.js`) | "Ask your transcripts" runs in the browser: the model picks the passages, then answers, via Firebase AI Logic; chat in IndexedDB. There is no `/api/v1/rag` call. See `docs/hybrid-rag-notes.md`. |
+| _(no request)_ | `AskMeetingPanel.jsx` (via `hooks/useAskMeeting.js`) | "Ask your transcripts" runs in the browser: the model picks the passages, then answers, via Firebase AI Logic; chat in IndexedDB. There is no `/api/v1/rag` call. |
 
 ---
 

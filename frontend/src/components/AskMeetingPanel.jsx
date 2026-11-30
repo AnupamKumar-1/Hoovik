@@ -13,7 +13,7 @@ import ProvenanceBadge from "./ProvenanceBadge.jsx";
 import PrivacyReceipt from "./PrivacyReceipt.jsx";
 
 /**
- * Decision point (docs/hybrid-rag-notes.md): may a confidential meeting be asked about? Nothing leaves the
+ * Decision point: may a confidential meeting be asked about? Nothing leaves the
  * device for it (cloud modes stay blocked by the policy gate), so the old reason for refusing, which was
  * Nomic and Groq, is gone. Set to false to restore the old behaviour of refusing confidential meetings.
  */

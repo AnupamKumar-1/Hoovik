@@ -2,7 +2,7 @@
 
 **feat: add Firebase AI Logic hybrid inference for meeting summaries and Q&A** ([#96](https://github.com/AnupamKumar-1/Hoovik/pull/96)) — 203 files changed, +24,064 / −3,344.
 
-AI summaries and "Ask this meeting" no longer run on the Hoovik server. They now run **in the browser** with Firebase AI Logic hybrid inference: on-device (Gemma in Chrome) when possible, and in the cloud (Google Gemini) only under the privacy policy the person chose.
+AI summaries and "Ask this meeting" no longer run on the Hoovik server. They now run **in the browser** with Firebase AI Logic hybrid inference: on-device (Gemini Nano in Chrome) when possible, and in the cloud (Google Gemini) only under the privacy policy the person chose.
 
 **AI moved from the server to the browser**
 - Summaries are generated client-side (`frontend/src/ai/services/`) and the server only stores the finished result.
@@ -105,7 +105,7 @@ Most video tools record a meeting and leave you with a wall of audio. Hoovik goe
 | 😮 **Live Emotion AI** | Facial landmarks + audio → ~300–500 ms P50 latency |
 | 📝 **Auto Transcription** | Whisper ASR per speaker, delivered post-meeting |
 | 🤖 **AI Meeting Summary** | Made in the browser with Firebase AI Logic — on this device when Chrome allows, in the cloud (Google Gemini) only with approval — plus NLP-vs-live emotion discrepancy detection on-device |
-| 🔍 **Ask this meeting** | Questions answered in the browser: the transcript is split into passages on the device, the on-device model picks the ones worth reading, and Firebase AI Logic (on-device Gemma in Chrome, or the cloud only with your approval and after redaction) writes an answer with quotes checked against the transcript. Chat history stays in this browser |
+| 🔍 **Ask this meeting** | Questions answered in the browser: the transcript is split into passages on the device, the on-device model picks the ones worth reading, and Firebase AI Logic (on-device Gemini Nano in Chrome, or the cloud only with your approval and after redaction) writes an answer with quotes checked against the transcript. Chat history stays in this browser |
 | ⚡ **Distributed Backend** | 3 pm2 processes unified by Redis pub/sub |
 | 🔒 **Auth & Rate Limiting** | JWT + refresh rotation, Redis Lua locks, account lockout |
 
@@ -281,7 +281,7 @@ Returns `HTTP 202` immediately. Processing happens in the background.
 
 ### AI Summary API
 
-The server no longer generates summaries. The browser makes the summary (see `docs/hybrid-architecture.md`) and saves it:
+The server no longer generates summaries. The browser makes the summary and saves it:
 
 ```http
 PATCH /api/v1/transcripts/:id/summary
@@ -430,7 +430,7 @@ graph TD
 | **Multi-process backend** | 3 pm2 instances via `@socket.io/redis-adapter`; participant map as Redis Hash (`HSET`/`HDEL` per event); no in-process room state |
 | **Auth & rate limiting** | JWT + HttpOnly refresh token rotation; Redis Lua INCR+EXPIRE per-IP and per-username; account lockout after 10 failed logins (900 s TTL); uniform `401` prevents username enumeration |
 | **AI summary** | Made in the browser with Firebase AI Logic under a privacy policy (`frontend/src/ai/services/`); live emotion readings stay in the browser and are compared with speech emotion by local rules (`discrepancy.js`); the server only stores the finished summary (`PATCH /:id/summary`, sanitised, provenance required) and enforces the confidential setting |
-| **Ask this meeting** | Transcript chunked in the browser (`prepare.js` boundaries) → the model reads a short excerpt of every passage and names the ones that matter (batched for long meetings) → Firebase AI Logic answer from the full text of up to 5 picked passages (on-device preferred; cloud only with consent, after redaction) → every quote verified against the transcript. No Hoovik server call, no Groq, no Nomic. See [`docs/hybrid-rag-notes.md`](docs/hybrid-rag-notes.md) |
+| **Ask this meeting** | Transcript chunked in the browser (`prepare.js` boundaries) → the model reads a short excerpt of every passage and names the ones that matter (batched for long meetings) → Firebase AI Logic answer from the full text of up to 5 picked passages (on-device preferred; cloud only with consent, after redaction) → every quote verified against the transcript. No Hoovik server call, no Groq, no Nomic. |
 | **Redis test suite** | 25 tests covering distributed cache, locks, rate limiting, pub/sub, batch ops, reconnection recovery; CI runs 20 via `npm run test:redis:ci` |
 
 ---

@@ -44,7 +44,7 @@ import { redactTranscript } from "./cloudPreview.js";
 import { safeRedactionSummary } from "./redact.js";
 
 // Chunk budgets are judgements, not measurements. On-device: about half of the 50,000 characters
-// that succeeded in Part 1 (docs/hybrid-part1-findings.md), leaving room for instructions, the
+// that succeeded in the on-device Chrome spike, leaving room for instructions, the
 // structured output and tokeniser variance. Cloud: well inside the model's context window.
 export const LIMITS = Object.freeze({
   onDevice: Object.freeze({ chunkChars: 24000, maxChunks: 6 }),

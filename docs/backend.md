@@ -1,6 +1,6 @@
 # Hoovik Backend (Node.js)
 
-A Node.js/Express HTTP and WebSocket server that manages real-time video-meeting rooms, chat, transcription storage, and user authentication. The implementation uses MongoDB for persistence, Redis for ephemeral state and distributed locking, and Socket.IO with a Redis adapter for multi-process event fan-out. The server calls no AI provider: summaries and Ask-this-meeting run in the browser (see `docs/hybrid-rag-notes.md`).
+A Node.js/Express HTTP and WebSocket server that manages real-time video-meeting rooms, chat, transcription storage, and user authentication. The implementation uses MongoDB for persistence, Redis for ephemeral state and distributed locking, and Socket.IO with a Redis adapter for multi-process event fan-out. The server calls no AI provider: summaries and Ask-this-meeting run in the browser.
 
 ---
 
