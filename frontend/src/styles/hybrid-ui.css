@@ -1,0 +1,159 @@
+/* Hybrid summary UI (Part 10). Prefix hu-. Colours follow the transcript viewer's dark theme.
+   Colour is never the only signal: every state also has text or a glyph. */
+
+.hu-pane { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
+.hu-setup { display: flex; flex-direction: column; gap: 12px; }
+
+.hu-note { margin: 6px 0 0; font-size: 11.5px; line-height: 1.5; color: #64748b; }
+.hu-muted { color: #64748b; }
+.hu-error { margin: 6px 0 0; font-size: 12px; color: #f87171; }
+.hu-glyph { font-weight: 700; }
+
+/* Buttons */
+.hu-btn {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 20px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.hu-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.hu-btn--primary { background: linear-gradient(135deg, #38bdf8, #7c3aed); color: #fff; }
+.hu-btn--quiet { background: transparent; color: #cbd5e1; border-color: rgba(255, 255, 255, 0.14); }
+.hu-btn--quiet:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.28); }
+.hu-btn--warn { background: #f59e0b; color: #1a1205; }
+.hu-btn--secondary { background: rgba(255, 255, 255, 0.03); color: #cbd5e1; border-color: rgba(255, 255, 255, 0.14); }
+.hu-rerun { padding: 6px 14px; font-size: 12px; }
+
+.hu-btn:focus-visible,
+.hu-option input:focus-visible,
+.hu-conf input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* Policy selector */
+.hu-selector { border: 0; padding: 0; margin: 0; min-width: 0; }
+.hu-legend { font-size: 12px; font-weight: 600; color: #94a3b8; padding: 0; margin-bottom: 8px; }
+.hu-options { display: flex; flex-direction: column; gap: 6px; }
+.hu-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+}
+.hu-option--on { border-color: #38bdf8; background: rgba(56, 189, 248, 0.07); }
+.hu-option--off { opacity: 0.5; cursor: not-allowed; }
+.hu-option input { margin-top: 3px; accent-color: #38bdf8; }
+.hu-option-text { display: flex; flex-direction: column; gap: 2px; }
+.hu-option-title { font-size: 13px; font-weight: 600; color: #e2e8f0; display: flex; gap: 8px; align-items: center; }
+.hu-option-desc { font-size: 12px; line-height: 1.45; color: #94a3b8; }
+.hu-tag { font-size: 10px; font-weight: 600; color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.5); border-radius: 999px; padding: 0 7px; }
+
+.hu-note--medium { color: #f59e0b; }
+.hu-note--high { color: #f87171; }
+.hu-note--lock { color: #94a3b8; }
+
+/* Confidential toggle */
+.hu-conf { padding: 10px 12px; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 10px; background: rgba(255, 255, 255, 0.02); }
+.hu-conf--on { border-color: rgba(167, 139, 250, 0.5); }
+.hu-conf-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.hu-conf-title { font-size: 13px; font-weight: 600; color: #e2e8f0; }
+.hu-conf input { accent-color: #a78bfa; }
+
+/* Badges */
+.hu-prov { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.hu-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.03);
+}
+.hu-badge--local { color: #34d399; }
+.hu-badge--cloud { color: #f59e0b; }
+.hu-badge--legacy { color: #94a3b8; }
+.hu-badge--lock { color: #a78bfa; margin-left: auto; }
+.hu-prov-meta { font-size: 11.5px; color: #64748b; }
+
+/* Progress */
+.hu-progress { padding: 12px 14px; border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; background: rgba(56, 189, 248, 0.05); }
+.hu-progress-title { font-size: 13px; font-weight: 600; color: #e2e8f0; margin-bottom: 8px; }
+.hu-bar { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.hu-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #7c3aed); transition: width 0.3s ease; }
+.hu-bar--indeterminate .hu-bar-fill { width: 35%; animation: hu-slide 1.4s ease-in-out infinite; }
+@keyframes hu-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+@media (prefers-reduced-motion: reduce) {
+  .hu-bar--indeterminate .hu-bar-fill { animation: none; width: 100%; opacity: 0.5; }
+  .hu-bar-fill { transition: none; }
+}
+
+/* Problems */
+.hu-problem { padding: 12px 14px; border: 1px solid rgba(248, 113, 113, 0.4); border-left-width: 3px; border-radius: 10px; background: rgba(248, 113, 113, 0.06); display: flex; flex-direction: column; gap: 6px; }
+.hu-problem-title { font-size: 13px; font-weight: 600; color: #fca5a5; }
+.hu-problem-text { margin: 0; font-size: 12.5px; color: #cbd5e1; }
+
+/* Decisions and action items */
+.hu-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.hu-item { display: flex; gap: 10px; align-items: flex-start; }
+.hu-item-mark { color: #38bdf8; font-weight: 700; width: 14px; flex-shrink: 0; }
+.hu-item-text { font-size: 13px; line-height: 1.5; color: #e2e8f0; }
+.hu-item-meta { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: #94a3b8; margin-top: 2px; }
+.hu-flag { font-size: 11.5px; color: #f59e0b; margin-top: 3px; }
+.hu-quote { display: block; font-size: 12px; font-style: italic; color: #94a3b8; margin-top: 4px; }
+.hu-evidence-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: #94a3b8; margin-top: 3px; }
+.hu-evidence-none { margin: 4px 0 0; font-size: 11.5px; color: #64748b; }
+.hu-jump { background: transparent; border: 0; padding: 2px 4px; margin-left: 2px; font: inherit; color: #38bdf8; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; border-radius: 4px; }
+.hu-jump:hover { color: #7dd3fc; }
+.hu-jump:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+
+/* Shown under a saved summary when Firebase AI Logic is not configured */
+.hu-unavailable { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center; }
+.hu-save { font-size: 11.5px; color: #64748b; margin: 6px 0 0; }
+.hu-save--warn { color: #f59e0b; }
+
+/* Consent dialog. Above the transcript viewer overlay (z-index 9999). */
+.hu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(2, 8, 23, 0.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  font-family: 'Sora', sans-serif;
+}
+.hu-dialog {
+  width: 100%;
+  max-width: 720px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: #0d1829;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  border-radius: 16px;
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.7);
+  padding: 20px 22px;
+  color: #cbd5e1;
+}
+.hu-dialog-title { margin: 0 0 8px; font-size: 17px; font-weight: 600; color: #f1f5f9; }
+.hu-dialog-text { margin: 0 0 12px; font-size: 13px; line-height: 1.55; }
+.hu-dialog-body { overflow-y: auto; min-height: 0; flex: 1; }
+.hu-dialog-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding-top: 14px; }
+
+@media (max-width: 520px) {
+  .hu-dialog { padding: 16px; }
+  .hu-dialog-actions .hu-btn { flex: 1; text-align: center; }
+}

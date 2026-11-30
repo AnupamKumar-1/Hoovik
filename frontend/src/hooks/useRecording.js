@@ -71,6 +71,9 @@ export default function useRecording({
 
     const survivingChunks = existing?.chunks ?? [];
     const survivingGateState = existing?.gateState ?? null;
+    // When this person's recording first began. Kept across restarts because the saved audio is one continuous
+    // file from that moment; the live emotion history is lined up against it later (Part 8b).
+    const survivingStartedAtMs = existing?.startedAtMs ?? null;
 
     if (existing) _stopRecorderOnly(id);
 
@@ -189,11 +192,13 @@ export default function useRecording({
         console.error(`[useRecording] MediaRecorder error for id="${id}":`, ev.error);
       };
 
+      const startedAtMs = survivingStartedAtMs ?? Date.now();
       recorder.start(1000);
       console.log(`[useRecording] Recording started for id="${id}" | re-encoded:`, !!reEncodeCtx);
 
       recordersRef.current[id] = {
         recorder,
+        startedAtMs,
         chunks: survivingChunks,
         audioStream,
         reEncodeCtx,

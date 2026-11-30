@@ -131,13 +131,8 @@ TRANSCRIPT_CACHE_TTL_SEC=300
 TRANSCRIPT_RATE_LIMIT_MAX=30
 TRANSCRIPT_RATE_LIMIT_WIN_SEC=60
 
-# AI Summary (Groq)
-GROQ_API_KEY=<your-groq-api-key>
-AI_SUMMARY_RATE_LIMIT_MAX=2
-AI_SUMMARY_RATE_LIMIT_WIN_SEC=7200
-
-# RAG pipeline (Nomic embeddings + Groq LLM)
-NOMIC_API_KEY=<your-nomic-api-key>
+# AI summaries and Ask-this-meeting run in the browser (Firebase AI Logic): no AI key is set on the server.
+# See frontend/.env.example for the VITE_FIREBASE_* variables.
 
 # Cache TTLs
 HISTORY_CACHE_TTL_SEC=120

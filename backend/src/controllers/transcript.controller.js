@@ -4,7 +4,7 @@ import {
   getTranscriptService,
   listTranscriptsService,
   updateAiSummaryService,
-  generateAiSummaryService,
+  updateTranscriptPrivacyService,
 } from "../services/transcript.service.js";
 
 const log = makeLogger("transcript");
@@ -60,14 +60,14 @@ export async function updateAiSummary(req, res) {
   }
 }
 
-export async function generateAiSummary(req, res) {
+export async function updateTranscriptPrivacy(req, res) {
   const requestStart = Date.now();
   try {
-    const { status, body } = await generateAiSummaryService(req);
-    log.info("generateAiSummary complete", { totalMs: Date.now() - requestStart });
+    const { status, body } = await updateTranscriptPrivacyService(req);
+    log.info("updateTranscriptPrivacy complete", { totalMs: Date.now() - requestStart });
     return res.status(status).json(body);
   } catch (err) {
-    log.error("generateAiSummary error", { err: err.message });
+    log.error("updateTranscriptPrivacy error", { err: err.message });
     return res.status(500).json({ success: false, message: "Server error" });
   }
 }

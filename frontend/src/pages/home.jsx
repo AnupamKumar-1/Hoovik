@@ -7,7 +7,7 @@ import { AuthContext } from "../contexts/AuthContext";
 import { TRANSCRIPTS_ENABLED } from "../environment";
 import TranscriptViewer from "./TranscriptViewer";
 import HistoryPanel from "./history";
-import { useRag } from "../hooks/useRag";
+import AskMeetingPanel from "../components/AskMeetingPanel.jsx";
 import UserProfileModal from "./UserProfileModal";
 
 const SERVER_BASE = import.meta.env.VITE_SERVER_URL || "http://localhost:8000";
@@ -844,298 +844,6 @@ function TranscriptRequestBanner({ requests, onClose }) {
   );
 }
 
-function RagPanel({ transcripts }) {
-  const [selectedId, setSelectedId] = React.useState(null);
-  const [question, setQuestion] = React.useState('');
-  const inputRef = React.useRef(null);
-  const chatEndRef = React.useRef(null);
-
-  const selectedTranscript = transcripts.find(
-    (t) => (t._id || t.meetingCode) === selectedId
-  );
-  const ragId = selectedTranscript?._id || selectedTranscript?.meetingCode || null;
-
-  const { index, query, clearSession, history, loading, indexing, error, indexStatus } = useRag(ragId);
-
-  React.useEffect(() => {
-    if (ragId) index();
-  }, [ragId, index]);
-
-  React.useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [history]);
-
-  async function handleAsk() {
-    const q = question.trim();
-    if (!q || loading || indexing || indexStatus !== 'ready') return;
-    setQuestion('');
-    await query(q);
-    inputRef.current?.focus();
-  }
-
-  function handleKeyDown(e) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleAsk();
-    }
-  }
-
-  const isReady = indexStatus === 'ready';
-  const isIndexing = indexing || indexStatus === 'indexing';
-  const isNoContent = indexStatus === 'no_content';
-  const hasTranscripts = transcripts.length > 0;
-
-  return (
-    <div className="hm-card hm-rag-panel" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 480 }}>
-      <div className="hm-card-header">
-        <div>
-          <div className="hm-card-title">Ask your transcripts</div>
-          <div className="hm-card-sub">RAG-powered Q&amp;A over your meeting content</div>
-        </div>
-        {ragId && history.length > 0 && (
-          <button
-            className="hm-tx-refresh-btn"
-            onClick={() => clearSession()}
-            title="Clear conversation"
-            style={{ fontSize: '0.7rem', padding: '4px 10px', borderRadius: 6 }}
-          >
-            Clear
-          </button>
-        )}
-      </div>
-      <div className="hm-divider" />
-
-      {!hasTranscripts ? (
-        <div className="hm-activity-empty" style={{ flex: 1 }}>
-          <div className="hm-activity-empty-orb" aria-hidden>
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="rgba(59,130,246,0.5)" strokeWidth="1.3" strokeLinecap="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-          </div>
-          <p className="hm-activity-empty-title">No transcripts yet</p>
-          <p className="hm-activity-empty-sub">Host a meeting to start asking questions about it.</p>
-        </div>
-      ) : (
-        <>
-          <div style={{ padding: '12px 16px 0' }}>
-            <label style={{ fontSize: '0.7rem', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 6 }}>
-              Select meeting
-            </label>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 140, overflowY: 'auto' }}>
-              {transcripts.slice(0, 10).map((t) => {
-                const id = t._id || t.meetingCode;
-                const isSelected = id === selectedId;
-                return (
-                  <button
-                    key={id}
-                    onClick={() => {
-                      if (!isSelected) {
-                        setSelectedId(id);
-                        clearSession();
-                      }
-                    }}
-                    style={{
-                      textAlign: 'left',
-                      padding: '7px 10px',
-                      borderRadius: 8,
-                      border: isSelected ? '1px solid rgba(56,189,248,0.5)' : '1px solid rgba(255,255,255,0.06)',
-                      background: isSelected ? 'rgba(56,189,248,0.08)' : 'rgba(255,255,255,0.03)',
-                      color: isSelected ? 'var(--text-1)' : 'var(--text-2)',
-                      fontSize: '0.78rem',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      transition: 'all 0.15s',
-                    }}
-                  >
-                    <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', opacity: 0.7 }}>{t.meetingCode}</span>
-                    {t.createdAt && (
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-3)', marginLeft: 'auto' }}>
-                        {new Date(t.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                      </span>
-                    )}
-                    {isSelected && isIndexing && (
-                      <span style={{ fontSize: '0.65rem', color: 'rgba(56,189,248,0.7)', marginLeft: 4 }}>indexing…</span>
-                    )}
-                    {isSelected && isReady && (
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="rgba(56,189,248,0.8)" strokeWidth="2.5" strokeLinecap="round">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 160 }}>
-            {!selectedId && (
-              <div style={{ color: 'var(--text-3)', fontSize: '0.8rem', textAlign: 'center', marginTop: 32 }}>
-                Select a meeting above to start asking questions
-              </div>
-            )}
-
-            {selectedId && isIndexing && history.length === 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginTop: 32 }}>
-                <div className="hm-tx-loading-dots"><span /><span /><span /></div>
-                <span style={{ color: 'var(--text-3)', fontSize: '0.8rem' }}>Indexing transcript, please wait…</span>
-              </div>
-            )}
-            {selectedId && isIndexing && history.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: 'rgba(56,189,248,0.7)', padding: '6px 10px', borderRadius: 8, background: 'rgba(56,189,248,0.06)', border: '1px solid rgba(56,189,248,0.12)' }}>
-                <div className="hm-tx-loading-dots" style={{ margin: 0, transform: 'scale(0.7)' }}><span /><span /><span /></div>
-                Re-indexing transcript…
-              </div>
-            )}
-
-            {selectedId && isNoContent && (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 32, padding: '0 12px', textAlign: 'center' }}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgba(100,116,139,0.6)" strokeWidth="1.5" strokeLinecap="round">
-                  <path d="M9 12h6M9 16h6M7 4H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V6a2 2 0 00-2-2h-2" />
-                  <path d="M15 2H9a1 1 0 00-1 1v2a1 1 0 001 1h6a1 1 0 001-1V3a1 1 0 00-1-1z" />
-                </svg>
-                <span style={{ color: 'var(--text-2)', fontSize: '0.82rem', fontWeight: 500 }}>No transcript content</span>
-                <span style={{ color: 'var(--text-3)', fontSize: '0.76rem', lineHeight: 1.5 }}>
-                  This meeting was recorded before transcript indexing was supported. Only meetings with full transcripts can be queried.
-                </span>
-              </div>
-            )}
-            {selectedId && isReady && !isIndexing && history.length === 0 && !loading && (
-              <div style={{ color: 'var(--text-3)', fontSize: '0.8rem', textAlign: 'center', marginTop: 32 }}>
-                Transcript ready — ask anything about this meeting
-              </div>
-            )}
-
-            {history.map((msg, i) => (
-              <div
-                key={i}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                  gap: 4,
-                }}
-              >
-                <div
-                  style={{
-                    maxWidth: '88%',
-                    padding: '9px 13px',
-                    borderRadius: msg.role === 'user' ? '12px 12px 4px 12px' : '12px 12px 12px 4px',
-                    background: msg.role === 'user' ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.05)',
-                    border: msg.role === 'user' ? '1px solid rgba(56,189,248,0.2)' : '1px solid rgba(255,255,255,0.07)',
-                    fontSize: '0.82rem',
-                    lineHeight: 1.55,
-                    color: 'var(--text-1)',
-                    whiteSpace: 'pre-wrap',
-                  }}
-                >
-                  {msg.content}
-                </div>
-                {msg.sources && msg.sources.length > 0 && (
-                  <div style={{ fontSize: '0.68rem', color: 'var(--text-3)', display: 'flex', flexWrap: 'wrap', gap: 4, maxWidth: '88%' }}>
-                    {msg.sources.slice(0, 3).map((s, si) => (
-                      <span
-                        key={si}
-                        style={{ padding: '2px 7px', borderRadius: 4, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}
-                      >
-                        {s.speaker ? s.speaker + ': ' : ''}{String(s.text || '').slice(0, 50)}{(s.text || '').length > 50 ? '...' : ''}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-
-            {loading && (
-              <div style={{ display: 'flex', alignItems: 'flex-start' }}>
-                <div style={{ padding: '9px 14px', borderRadius: '12px 12px 12px 4px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <div className="hm-tx-loading-dots" style={{ margin: 0 }}>
-                    <span /><span /><span />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {error && !isIndexing && !isNoContent && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', color: '#f87171', padding: '8px 12px', borderRadius: 8, background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" />
-                </svg>
-                {error}
-                <button
-                  onClick={() => index()}
-                  style={{ marginLeft: 'auto', fontSize: '0.72rem', padding: '2px 8px', borderRadius: 5, border: '1px solid rgba(248,113,113,0.3)', background: 'transparent', color: '#f87171', cursor: 'pointer' }}
-                >
-                  Retry
-                </button>
-              </div>
-            )}
-
-            <div ref={chatEndRef} />
-          </div>
-
-          {selectedId && (
-            <div style={{ padding: '10px 14px 14px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-                <textarea
-                  ref={inputRef}
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder={isIndexing ? (history.length > 0 ? 'Re-indexing, please wait…' : 'Indexing transcript…') : isNoContent ? 'No content available' : isReady ? 'Ask about this meeting…' : 'Preparing…'}
-                  disabled={loading || isIndexing || isNoContent || !isReady}
-                  rows={2}
-                  style={{
-                    flex: 1,
-                    resize: 'none',
-                    padding: '9px 12px',
-                    borderRadius: 10,
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    background: 'rgba(255,255,255,0.04)',
-                    color: 'var(--text-1)',
-                    fontSize: '0.82rem',
-                    lineHeight: 1.5,
-                    outline: 'none',
-                    fontFamily: 'inherit',
-                    opacity: isIndexing ? 0.5 : 1,
-                  }}
-                />
-                <button
-                  onClick={handleAsk}
-                  disabled={!question.trim() || loading || isIndexing || isNoContent || !isReady}
-                  style={{
-                    padding: '9px 14px',
-                    borderRadius: 10,
-                    border: 'none',
-                    background: question.trim() && isReady && !loading ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.05)',
-                    color: question.trim() && isReady && !loading ? 'rgba(56,189,248,0.9)' : 'var(--text-3)',
-                    cursor: question.trim() && isReady && !loading ? 'pointer' : 'default',
-                    fontSize: '0.8rem',
-                    transition: 'all 0.15s',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
-                  </svg>
-                  Ask
-                </button>
-              </div>
-              <div style={{ fontSize: '0.67rem', color: 'var(--text-3)', marginTop: 5, textAlign: 'center' }}>
-                Enter to send · Shift+Enter for new line
-              </div>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 function NotificationDrawer({ open, onClose, requests, onResolve, loading, onResolved }) {
   const [resolving, setResolving] = React.useState({});
   const [resolved, setResolved] = React.useState({});
@@ -1896,7 +1604,7 @@ return;
               authLoading={authLoading}
             />
           ) : rightPanel === "rag" ? (
-            <RagPanel transcripts={dedupedTranscripts} />
+            <AskMeetingPanel transcripts={dedupedTranscripts} />
           ) : rightPanel === "request-transcript" ? (
             <RequestTranscriptPanel
               participatedMeetings={participatedMeetings}
@@ -2040,6 +1748,11 @@ return;
                 prev.map((t) => t._id === updated._id ? { ...t, aiSummary: updated.aiSummary } : t)
               );
               setViewingTranscript((prev) => ({ ...prev, aiSummary: updated.aiSummary }));
+              sessionStorage.removeItem(TRANSCRIPT_CACHE_KEY);
+            }}
+            onPrivacyChanged={({ _id, privacy }) => {
+              setTranscripts((prev) => prev.map((t) => t._id === _id ? { ...t, privacy } : t));
+              setViewingTranscript((prev) => ({ ...prev, privacy }));
               sessionStorage.removeItem(TRANSCRIPT_CACHE_KEY);
             }}
           />

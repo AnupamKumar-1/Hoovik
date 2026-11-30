@@ -159,33 +159,6 @@
   background: #0a1120;
 }
 
-.tv-tab-pill {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  font-family: 'DM Mono', monospace;
-}
-
-.tv-tab-pill--groq {
-  background: rgba(245, 80, 54, 0.12);
-  color: #F55036;
-  border-color: rgba(245, 80, 54, 0.3);
-  padding: 3px 6px;
-  display: inline-flex;
-  align-items: center;
-  letter-spacing: 0;
-}
-
-.tv-tab--active .tv-tab-pill--groq {
-  background: rgba(245, 80, 54, 0.18);
-  border-color: rgba(245, 80, 54, 0.45);
-}
-
 @keyframes tv-spin {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
@@ -433,6 +406,15 @@
   color: inherit;
   border-radius: 2px;
   padding: 0 1px;
+}
+
+/* A line opened from a decision or action item in the summary. */
+.tv-seg { border-radius: 3px; transition: background 0.6s ease; }
+.tv-seg:focus { outline: none; }
+.tv-seg:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+.tv-seg--flash { background: rgba(56, 189, 248, 0.28); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+@media (prefers-reduced-motion: reduce) {
+  .tv-seg { transition: none; }
 }
 
 .tv-summary-block {

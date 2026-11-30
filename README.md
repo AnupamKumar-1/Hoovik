@@ -24,7 +24,7 @@
   &nbsp;
   <img src="https://img.shields.io/badge/Transcription-Whisper_+_LLM-0EA5E9?style=for-the-badge&logo=openai&logoColor=white" />
   &nbsp;
-  <img src="https://img.shields.io/badge/RAG_Q%26A-Semantic_Search-10B981?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/RAG_Q%26A-On--device-10B981?style=for-the-badge" />
 </p>
 
 <br/>
@@ -59,8 +59,8 @@ Most video tools record a meeting and leave you with a wall of audio. Hoovik goe
 | 🎥 **P2P Video & Audio** | WebRTC — streams never touch the backend |
 | 😮 **Live Emotion AI** | Facial landmarks + audio → ~300–500 ms P50 latency |
 | 📝 **Auto Transcription** | Whisper ASR per speaker, delivered post-meeting |
-| 🤖 **AI Meeting Summary** | Groq LLM summary + NLP-vs-live emotion discrepancy detection |
-| 🔍 **RAG Q&A** | Transcripts indexed as Nomic vector chunks; MMR-reranked semantic search; Groq LLM answers with session history |
+| 🤖 **AI Meeting Summary** | Made in the browser with Firebase AI Logic — on this device when Chrome allows, in the cloud (Google Gemini) only with approval — plus NLP-vs-live emotion discrepancy detection on-device |
+| 🔍 **Ask this meeting** | Questions answered in the browser: the transcript is split into passages on the device, the on-device model picks the ones worth reading, and Firebase AI Logic (on-device Gemma in Chrome, or the cloud only with your approval and after redaction) writes an answer with quotes checked against the transcript. Chat history stays in this browser |
 | ⚡ **Distributed Backend** | 3 pm2 processes unified by Redis pub/sub |
 | 🔒 **Auth & Rate Limiting** | JWT + refresh rotation, Redis Lua locks, account lockout |
 
@@ -165,7 +165,7 @@ GET /stats/json → machine-readable P50/P90/P95 + participant count
 
 <br/>
 
-Hoovik's post-meeting pipeline — every meeting is automatically transcribed, per-segment emotion is classified, and a Groq LLM generates a structured summary with a **discrepancy report** that flags where what someone *said* didn't match how they *felt*.
+Hoovik's post-meeting pipeline — every meeting is automatically transcribed, per-segment emotion is classified, and the browser generates a structured summary (Firebase AI Logic: on-device, or Gemini in the cloud with approval) with a **discrepancy report** that flags where what someone *said* didn't match how they *felt*.
 
 ### How it works
 
@@ -202,12 +202,14 @@ HTTP POST callback → Backend (3 retries: 5 s → 15 s → 30 s on network/5xx)
 Backend stores transcript + metadata in MongoDB
     │
     ▼
-POST /api/v1/transcripts/:id/summary  (rate-limited: 2× per 2 hours)
+Browser (transcript viewer) runs Firebase AI Logic under the chosen privacy policy
     │
     ▼
-Groq LLM annotates Whisper segments with live facial/audio emotion per speaker
-    + detects NLP-vs-live discrepancies
-    → returns structured summary + `discrepancies[]` array
+Local rules compare each speaker's live facial/audio emotion with the speech emotion
+    → structured summary + `discrepancies[]` array
+    │
+    ▼
+PATCH /api/v1/transcripts/:id/summary  (saves the finished summary with its provenance)
 ```
 
 ### What you get — after every meeting
@@ -234,14 +236,16 @@ Returns `HTTP 202` immediately. Processing happens in the background.
 
 ### AI Summary API
 
+The server no longer generates summaries. The browser makes the summary (see `docs/hybrid-architecture.md`) and saves it:
+
 ```http
-POST /api/v1/transcripts/:id/summary
+PATCH /api/v1/transcripts/:id/summary
 Content-Type: application/json
 
-{ "emotionData": {...}, "emotionNames": {...} }
+{ "aiSummary": { ...summary..., "provenance": { "source": "on-device" | "cloud", ... } } }
 ```
 
-Response:
+The stored summary looks like this (field names abbreviated):
 
 ```json
 {
@@ -267,7 +271,7 @@ Response:
 }
 ```
 
-> **Note:** After the meeting ends, the frontend polls for transcript availability using exponential backoff — delays of 5 s → 10 s → 20 s → 40 s (±20% jitter), then repeating at 40-second intervals up to a 10-minute wall clock cap. No fixed polling interval or fixed attempt count is used. Summary generation is rate-limited to 2 requests per 2 hours per transcript.
+> **Note:** After the meeting ends, the frontend polls for transcript availability using exponential backoff — delays of 5 s → 10 s → 20 s → 40 s (±20% jitter), then repeating at 40-second intervals up to a 10-minute wall clock cap. No fixed polling interval or fixed attempt count is used. Saving a summary is rate-limited per user (`CLIENT_SUMMARY_RATE_LIMIT_MAX`, default 30 per hour).
 
 ### Retry & delivery guarantees
 
@@ -380,8 +384,8 @@ graph TD
 | **Async transcript pipeline** | HTTP 202 immediately; background: ffmpeg → Whisper (`small`) → segment merging → DistilRoBERTa per-segment emotion → `build_intelligent_summary` → HTTP POST callback (3 retries: 5 s → 15 s → 30 s on network/5xx; 4xx not retried) |
 | **Multi-process backend** | 3 pm2 instances via `@socket.io/redis-adapter`; participant map as Redis Hash (`HSET`/`HDEL` per event); no in-process room state |
 | **Auth & rate limiting** | JWT + HttpOnly refresh token rotation; Redis Lua INCR+EXPIRE per-IP and per-username; account lockout after 10 failed logins (900 s TTL); uniform `401` prevents username enumeration |
-| **AI summary** | `generateAiSummaryService` accepts `emotionData`/`emotionNames` from browser; `buildGroqPrompt` annotates each Whisper segment with matched live facial/audio emotion via `buildSpeakerLiveMap`; returns `discrepancies[]` and `live_dominant_emotion` per speaker; Groq model `llama-3.1-8b-instant`; rate-limited 2× per 2 hours |
-| **RAG pipeline** | Transcripts chunked (segment-based or sliding-window, 600 tokens, 100 overlap) → Nomic `nomic-embed-text-v1.5` embeddings cached in Redis (7-day TTL) → BullMQ background indexing → MongoDB `$vectorSearch` + MMR reranking (`λ=0.6`, top-5) → Groq `llama-3.3-70b-versatile` with 30-message session history; SSE streaming |
+| **AI summary** | Made in the browser with Firebase AI Logic under a privacy policy (`frontend/src/ai/services/`); live emotion readings stay in the browser and are compared with speech emotion by local rules (`discrepancy.js`); the server only stores the finished summary (`PATCH /:id/summary`, sanitised, provenance required) and enforces the confidential setting |
+| **Ask this meeting** | Transcript chunked in the browser (`prepare.js` boundaries) → the model reads a short excerpt of every passage and names the ones that matter (batched for long meetings) → Firebase AI Logic answer from the full text of up to 5 picked passages (on-device preferred; cloud only with consent, after redaction) → every quote verified against the transcript. No Hoovik server call, no Groq, no Nomic. See [`docs/hybrid-rag-notes.md`](docs/hybrid-rag-notes.md) |
 | **Redis test suite** | 25 tests covering distributed cache, locks, rate limiting, pub/sub, batch ops, reconnection recovery; CI runs 20 via `npm run test:redis:ci` |
 
 ---
@@ -403,7 +407,7 @@ graph TD
 | Socket.IO / WS | Frontend ↔ Backend | SDP/ICE relay, chat, participant state, transcript-request notifications (`transcript-request-received`, `transcript-request-update`), emotion status relay (`emotion-status`) |
 | Socket.IO / WS | Frontend ↔ Emotion Service | `emotion.frame`, `audio_chunk`, `emotion.result` |
 | HTTP multipart | Frontend → Transcript Service | Audio blob upload after meeting ends |
-| HTTP REST | Frontend ↔ Backend | Auth, rooms, transcripts, transcript-requests, meeting history, RAG Q&A |
+| HTTP REST | Frontend ↔ Backend | Auth, rooms, transcripts, transcript-requests, meeting history |
 
 ---
 
@@ -438,7 +442,7 @@ redis-server
 **2 — Backend**
 ```bash
 cd backend && npm install
-cp .env.example .env             # fill in JWT_SECRET, MONGO_URI, GROQ_API_KEY etc.
+cp .env.example .env             # fill in JWT_SECRET, MONGO_URI etc.
 npm run dev                      # single-process dev (nodemon)
 npm run prod                     # production: pm2 start ecosystem.config.cjs (3 processes)
 ```
@@ -498,7 +502,6 @@ npm run build    # production
 
 | Area | Limitation |
 |---|---|
-| **BullMQ worker in-process** | The RAG indexing `indexWorker` runs in the same Node.js process as the HTTP/WebSocket server. Under sustained indexing load, event-loop contention may increase WebSocket and HTTP response latency because indexing workers are not isolated into a dedicated process. |
 | **Inference scaling** | Emotion service in-process state cannot be horizontally scaled without externalising to Redis. Transcript service model singletons have the same constraint. |
 | **Transcript delivery** | An empty merged-segment result causes a silent no-callback. A 4xx response from the backend also causes silent loss (only network errors and 5xx are retried). |
 | **NODE_API timeout** | `requests.post(..., timeout=None)` — a hung backend blocks the transcript background thread indefinitely across all retry attempts. |
@@ -532,7 +535,7 @@ See [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) — covers prerequisites, loc
 | File | Contents |
 |---|---|
 | [`docs/frontend.md`](docs/frontend.md) | Hook architecture, WebRTC lifecycle, emotion pipeline, event contracts, error handling |
-| [`docs/backend.md`](docs/backend.md) | Routes, Socket.IO handlers, Redis lock design, pm2 config, RAG pipeline, API contracts, security |
+| [`docs/backend.md`](docs/backend.md) | Routes, Socket.IO handlers, Redis lock design, pm2 config, API contracts, security |
 | [`docs/realTimeEmotionService.md`](docs/realTimeEmotionService.md) | Inference pipeline, model training, configuration schema, performance |
 | [`docs/transcript_service.md`](docs/transcript_service.md) | ASR pipeline, segment merging, callback schema, error handling |
 | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) | Setup guide, prerequisites, contribution workflow |

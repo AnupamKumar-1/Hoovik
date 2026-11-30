@@ -1,5 +1,13 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import "../styles/transcript-viewer.css";
+import PrivacyReceipt from "../components/PrivacyReceipt.jsx";
+import ProvenanceBadge from "../components/ProvenanceBadge.jsx";
+import DecisionsCard from "../components/DecisionsCard.jsx";
+import ActionItemsCard from "../components/ActionItemsCard.jsx";
+import HybridSummaryPane from "../components/HybridSummaryPane.jsx";
+import { isFirebaseConfigured } from "../lib/firebase.js";
+import { saveClientSummary, setTranscriptPrivacy } from "../ai/services/summaryApi.js";
+import { loadLiveSignals } from "../ai/services/liveSignals.js";
 
 const EMOTION_META = {
     joy: { color: "#f59e0b", bg: "rgba(245,158,11,0.12)", label: "Joy", icon: "✦" },
@@ -44,13 +52,14 @@ function groupSegments(segments = []) {
     if (!segments.length) return [];
     const groups = [];
     let cur = null;
-    for (const seg of segments) {
+    for (const [i, seg] of segments.entries()) {
         if (cur && cur.speaker === seg.speaker) {
             cur.lines.push(seg);
+            cur.idx.push(i);
             cur.end = seg.end;
         } else {
             if (cur) groups.push(cur);
-            cur = { speaker: seg.speaker, start: seg.start, end: seg.end, lines: [seg] };
+            cur = { speaker: seg.speaker, start: seg.start, end: seg.end, lines: [seg], idx: [i] };
         }
     }
     if (cur) groups.push(cur);
@@ -80,15 +89,17 @@ function speakerList(segments = []) {
         .map(([name, turns]) => ({ name, turns, pct: Math.round((turns / segments.length) * 100) }));
 }
 
-function SummaryPanel({ analysis }) {
+// How long a line opened from the summary stays highlighted.
+const FLASH_MS = 2500;
+
+/**
+ * `segments` and `onJumpToEvidence` (both optional) let a decision's or action item's source line be opened in
+ * the transcript tab. Without them the source is shown as text only.
+ */
+export function SummaryPanel({ analysis, legacyBadge = false, segments, onJumpToEvidence }) {
     if (!analysis || !analysis.summary) return (
         <div className="tv-empty">
-            <div className="tv-empty-icon">
-                <svg width="40" height="40" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="24" cy="24" r="24" fill="rgba(245,80,54,0.1)" />
-                    <path d="M32 25.5v5.5H21.5C17.36 31 14 27.64 14 23.5v-5C14 14.36 17.36 11 21.5 11H34v4.5H22c-1.1 0-1.8.7-1.8 1.8v5.4c0 1.1.7 1.8 1.8 1.8h2.5v-1.5H22V19.5H32v6z" fill="#F55036" />
-                </svg>
-            </div>
+            <div className="tv-empty-icon" aria-hidden="true">✨</div>
         </div>
     );
 
@@ -116,6 +127,7 @@ function SummaryPanel({ analysis }) {
 
     return (
         <>
+            <ProvenanceBadge provenance={analysis.provenance} legacy={legacyBadge} />
             <div className="tv-summary-block">
                 <div className="tv-section-label">OVERVIEW</div>
                 <p className="tv-summary-text">{summary}</p>
@@ -174,6 +186,9 @@ function SummaryPanel({ analysis }) {
                     </div>
                 )}
             </div>
+
+            <DecisionsCard decisions={analysis.decisions} segments={segments} onJump={onJumpToEvidence} />
+            <ActionItemsCard items={analysis.action_items} segments={segments} onJump={onJumpToEvidence} />
 
             <div className="tv-summary-grid">
                 {key_points.length > 0 && (
@@ -250,8 +265,12 @@ function SummaryPanel({ analysis }) {
                                             <span>{stats.turns} turns</span>
                                             <span>·</span>
                                             <span>{stats.word_count} words</span>
-                                            <span>·</span>
-                                            <span style={{ color: m.color }}>{m.label}</span>
+                                            {stats.dominant_emotion && (
+                                                <>
+                                                    <span>·</span>
+                                                    <span style={{ color: m.color }}>{m.label}</span>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
@@ -280,11 +299,13 @@ function SummaryPanel({ analysis }) {
                     </div>
                 </div>
             )}
+
+            <PrivacyReceipt receipt={analysis.provenance?.receipt} />
         </>
     );
 }
 
-export default function TranscriptViewer({ t, onClose, onSummaryGenerated }) {
+export default function TranscriptViewer({ t, onClose, onSummaryGenerated, onPrivacyChanged }) {
     const segments = t?.metadata?.segments ?? [];
     const groups = groupSegments(segments);
     const emoSummary = emotionSummary(segments);
@@ -298,65 +319,81 @@ export default function TranscriptViewer({ t, onClose, onSummaryGenerated }) {
     const [activeGroup, setActiveGroup] = useState(null);
     const bodyRef = useRef(null);
 
+    // A line opened from a decision or action item: { first, last } are positions in `segments`, `flash` is
+    // true while it is highlighted, `nonce` is new for every request. The group holding it is drawn line by line so each line can be found.
+    const [jump, setJump] = useState(null);
+    const flashTimer = useRef(null);
+
     const [aiAnalysis, setAiAnalysis] = useState(t?.aiSummary || null);
-    const [aiLoading, setAiLoading] = useState(false);
-    const [aiError, setAiError] = useState(null);
 
     useEffect(() => {
         setAiAnalysis(t?.aiSummary || null);
     }, [t?._id, t?.aiSummary]);
 
-    async function handleGenerateSummary() {
-        if (!segments.length) return;
-        setAiLoading(true);
-        setAiError(null);
-        try {
-            const token = localStorage.getItem("token");
-            const idOrCode = t._id || t.meetingCode;
-            const hostDataRaw = t.meetingCode
-                ? localStorage.getItem(`host:${t.meetingCode.toUpperCase()}`)
-                : null;
-            const hostSecret = hostDataRaw ? JSON.parse(hostDataRaw)?.hostSecret : null;
+    useEffect(() => {
+        setJump(null);
+    }, [t?._id]);
+    useEffect(() => () => clearTimeout(flashTimer.current), []);
 
-            const code = t.meetingCode?.toUpperCase();
-            const emotionData = (() => { try { return JSON.parse(localStorage.getItem(`emotions:${code}`) || "{}"); } catch { return {}; } })();
-            const emotionNames = (() => { try { return JSON.parse(localStorage.getItem(`emotionNames:${code}`) || "{}"); } catch { return {}; } })();
+    function handleJumpToEvidence(target) {
+        if (!target || !Number.isInteger(target.first) || !Number.isInteger(target.last)) return;
+        // Anything that could hide the line is cleared first.
+        setSearch("");
+        setFilterEmo(null);
+        setFilterSpk(null);
+        setActiveTab("transcript");
+        setJump({ first: target.first, last: target.last, flash: true, nonce: Date.now() + Math.random() });
+        clearTimeout(flashTimer.current);
+        flashTimer.current = setTimeout(() => setJump((j) => (j ? { ...j, flash: false } : j)), FLASH_MS);
+    }
 
-            const SERVER_BASE = import.meta.env.VITE_SERVER_URL || "http://localhost:8000";
-            const res = await fetch(`${SERVER_BASE}/api/v1/transcripts/${idOrCode}/summary`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                    ...(hostSecret ? { "x-host-secret": hostSecret } : {}),
-                },
-                body: JSON.stringify({ emotionData, emotionNames }),
-            });
+    // Once the transcript tab has drawn the line: scroll to it and move keyboard focus there.
+    useEffect(() => {
+        if (!jump?.flash || activeTab !== "transcript") return;
+        const el = bodyRef.current?.querySelector(`[data-segment="${jump.first}"]`);
+        if (!el) return;
+        const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollIntoView?.({ behavior: calm ? "auto" : "smooth", block: "center" });
+        el.focus?.({ preventScroll: true });
+    }, [jump?.nonce, activeTab]);
 
-            if (res.status === 429) {
-                const data = await res.json().catch(() => ({}));
-                throw new Error(data?.message || "Rate limit reached. Max 2 AI summaries per 2 hours.");
-            }
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                throw new Error(data?.message || `Failed to generate summary (${res.status})`);
-            }
+    // Summaries are made in the browser with Firebase AI Logic (on this device, or in the cloud with approval).
+    // Without Firebase variables there is no way to make one, and the tab says so. Summaries already saved
+    // with the meeting still show.
+    const hybridEnabled = isFirebaseConfigured();
+    // Live emotion readings saved in this browser at the end of the meeting. Read once per transcript; stays on this device.
+    const liveSignals = useMemo(() => loadLiveSignals(t?.meetingCode), [t?.meetingCode]);
+    const [privacy, setPrivacy] = useState(t?.privacy === "confidential" ? "confidential" : "standard");
+    const [saveNote, setSaveNote] = useState(null);
+    const confidential = privacy === "confidential";
 
-            const data = await res.json();
-            const result = data.aiSummary;
-            setAiAnalysis(result);
-            setActiveTab("summary");
-            if (data.transcript) {
-                onSummaryGenerated?.(data.transcript);
-            } else {
-                onSummaryGenerated?.({ ...t, aiSummary: result });
-            }
-        } catch (err) {
-            setAiError(err.message || "Failed to generate summary.");
-            console.error("[AI Summary]", err);
-        } finally {
-            setAiLoading(false);
+    useEffect(() => {
+        setPrivacy(t?.privacy === "confidential" ? "confidential" : "standard");
+        setSaveNote(null);
+    }, [t?._id, t?.privacy]);
+
+    async function handleConfidentialChange(next) {
+        const target = next ? "confidential" : "standard";
+        const r = await setTranscriptPrivacy({ transcript: t, privacy: target });
+        if (!r.ok) return { ok: false, message: r.message };
+        setPrivacy(r.privacy);
+        onPrivacyChanged?.({ _id: t._id, privacy: r.privacy });
+        return { ok: true };
+    }
+
+    // A finished hybrid summary is shown straight away, then saved through the app's own server.
+    // A failed save never hides the summary.
+    async function handleHybridAnalysis(analysis) {
+        setAiAnalysis(analysis);
+        setSaveNote({ kind: "saving", text: "Saving…" });
+        const r = await saveClientSummary({ transcript: t, aiSummary: analysis });
+        if (!r.ok) {
+            setSaveNote({ kind: "warn", text: `${r.message} The summary is shown here only.` });
+            return;
         }
+        setSaveNote({ kind: "saved", text: "Saved to this meeting." });
+        if (r.transcript) onSummaryGenerated?.(r.transcript);
+        else onSummaryGenerated?.({ ...t, aiSummary: analysis });
     }
 
     useEffect(() => {
@@ -489,18 +526,6 @@ export default function TranscriptViewer({ t, onClose, onSummaryGenerated }) {
                             <line x1="12" y1="16" x2="12.01" y2="16" />
                         </svg>
                         AI Summary
-                        <span className="tv-tab-pill tv-tab-pill--groq">
-                            <svg width="28" height="10" viewBox="0 0 80 28" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ display: "block" }}>
-                                {/* G */}
-                                <path d="M13.6 14.2v3.6H9.2c-2.6 0-4.4-1.8-4.4-4.4V10c0-2.6 1.8-4.4 4.4-4.4h8v3.2H9.4c-.8 0-1.2.4-1.2 1.2v4c0 .8.4 1.2 1.2 1.2h1.8v-1h-1.4v-3.2h5.6v3.2z" fill="currentColor" />
-                                {/* R */}
-                                <path d="M17 5.6h7.2c2.4 0 4 1.6 4 3.8 0 1.6-.8 2.8-2 3.4l2.4 5H25l-2.2-4.6H20.2V17.8H17V5.6zm3.2 5.4h3.6c.8 0 1.2-.4 1.2-1.2s-.4-1.2-1.2-1.2h-3.6v2.4z" fill="currentColor" />
-                                {/* O */}
-                                <path d="M30.8 10c0-2.6 1.8-4.4 4.4-4.4h4c2.6 0 4.4 1.8 4.4 4.4v3.4c0 2.6-1.8 4.4-4.4 4.4h-4c-2.6 0-4.4-1.8-4.4-4.4V10zm3.2.2v3c0 .8.4 1.2 1.2 1.2h3.6c.8 0 1.2-.4 1.2-1.2v-3c0-.8-.4-1.2-1.2-1.2h-3.6c-.8 0-1.2.4-1.2 1.2z" fill="currentColor" />
-                                {/* Q */}
-                                <path d="M46.4 10c0-2.6 1.8-4.4 4.4-4.4h4c2.6 0 4.4 1.8 4.4 4.4v3.4c0 1.8-.8 3.2-2 3.9l2 2.7h-3.8l-1.4-1.8c-.4.1-.8.1-1.2.1h-4c-2.6 0-4.4-1.8-4.4-4.4V10zm3.2.2v3c0 .8.4 1.2 1.2 1.2h3.6c.8 0 1.2-.4 1.2-1.2v-3c0-.8-.4-1.2-1.2-1.2h-3.6c-.8 0-1.2.4-1.2 1.2z" fill="currentColor" />
-                            </svg>
-                        </span>
                     </button>
                 </div>
 
@@ -607,6 +632,12 @@ export default function TranscriptViewer({ t, onClose, onSummaryGenerated }) {
                                         return true;
                                     });
 
+                                    // The group holding a line opened from the summary is drawn line by line.
+                                    const holdsJump = !!jump && g.idx.some((i) => i >= jump.first && i <= jump.last);
+                                    const jumpLines = holdsJump
+                                        ? g.lines.map((seg, k) => ({ seg, i: g.idx[k] })).filter(({ seg }) => visibleLines.includes(seg))
+                                        : null;
+
                                     const fullText = visibleLines.map((s) => s.text).join(" ");
                                     const paragraph = fullText.length > 800 ? fullText.slice(0, 800) + "…" : fullText;
 
@@ -642,7 +673,24 @@ export default function TranscriptViewer({ t, onClose, onSummaryGenerated }) {
                                                 )}
                                             </div>
                                             <div className="tv-lines-wrap">
-                                                <p className="tv-paragraph">{highlight(paragraph)}</p>
+                                                {holdsJump ? (
+                                                    <p className="tv-paragraph">
+                                                        {jumpLines.map(({ seg, i }, k) => (
+                                                            <React.Fragment key={i}>
+                                                                {k > 0 && " "}
+                                                                <span
+                                                                    data-segment={i}
+                                                                    tabIndex={i === jump.first ? -1 : undefined}
+                                                                    className={jump.flash && i >= jump.first && i <= jump.last ? "tv-seg tv-seg--flash" : "tv-seg"}
+                                                                >
+                                                                    {highlight(seg.text)}
+                                                                </span>
+                                                            </React.Fragment>
+                                                        ))}
+                                                    </p>
+                                                ) : (
+                                                    <p className="tv-paragraph">{highlight(paragraph)}</p>
+                                                )}
                                             </div>
                                         </div>
                                     );
@@ -652,71 +700,31 @@ export default function TranscriptViewer({ t, onClose, onSummaryGenerated }) {
                     </>
                 )}
 
-                {activeTab === "summary" && (
+                {activeTab === "summary" && !hybridEnabled && (
                     <div className="tv-body">
-                        {!aiAnalysis && !aiLoading && (
-                            <div className="tv-empty">
-                                <div className="tv-empty-icon">
-                                    <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                        <circle cx="24" cy="24" r="24" fill="rgba(245,80,54,0.1)" />
-                                        {/* Groq "G" lettermark */}
-                                        <path d="M32 25.5v5.5H21.5C17.36 31 14 27.64 14 23.5v-5C14 14.36 17.36 11 21.5 11H34v4.5H22c-1.1 0-1.8.7-1.8 1.8v5.4c0 1.1.7 1.8 1.8 1.8h2.5v-1.5H22V19.5H32v6z" fill="#F55036" />
-                                    </svg>
-                                </div>
-                                <p className="tv-empty-text">Generate an AI summary of this meeting.</p>
-                                {aiError && (
-                                    <p style={{ color: "#f87171", fontSize: 12, marginTop: 8 }}>{aiError}</p>
-                                )}
-                                <button
-                                    onClick={handleGenerateSummary}
-                                    disabled={!segments.length}
-                                    style={{
-                                        marginTop: 16,
-                                        padding: "8px 20px",
-                                        background: "linear-gradient(135deg,#38bdf8,#7c3aed)",
-                                        border: "none",
-                                        borderRadius: 8,
-                                        color: "#fff",
-                                        fontSize: 13,
-                                        fontWeight: 600,
-                                        cursor: "pointer",
-                                        opacity: segments.length ? 1 : 0.5,
-                                    }}
-                                >
-                                    Generate AI Summary
-                                </button>
-                            </div>
-                        )}
-                        {aiLoading && (
-                            <div className="tv-empty">
-                                <div style={{ position: "relative", width: 48, height: 48, marginBottom: 8 }}>
-                                    <svg width="48" height="48" viewBox="0 0 48 48" fill="none" style={{ position: "absolute", inset: 0 }}>
-                                        <circle cx="24" cy="24" r="20" stroke="rgba(245,80,54,0.15)" strokeWidth="3" />
-                                        <circle cx="24" cy="24" r="20" stroke="#F55036" strokeWidth="3" strokeLinecap="round"
-                                            strokeDasharray="30 96" style={{ transformOrigin: "center", animation: "tv-spin 0.9s linear infinite" }} />
-                                    </svg>
-                                    <svg width="48" height="48" viewBox="0 0 48 48" fill="none" style={{ position: "absolute", inset: 0 }}>
-                                        <path d="M32 25.5v5.5H21.5C17.36 31 14 27.64 14 23.5v-5C14 14.36 17.36 11 21.5 11H34v4.5H22c-1.1 0-1.8.7-1.8 1.8v5.4c0 1.1.7 1.8 1.8 1.8h2.5v-1.5H22V19.5H32v6z" fill="#F55036" />
-                                    </svg>
-                                </div>
-                                <p className="tv-empty-text" style={{ color: "#F55036", fontWeight: 500 }}>Groq is analyzing…</p>
-                            </div>
-                        )}
-                        {aiAnalysis && !aiLoading && (
-                            <>
-                                <SummaryPanel analysis={aiAnalysis} />
-                                {aiError && (
-                                    <p style={{ color: "#f87171", fontSize: 12, margin: "4px 0 0", textAlign: "right" }}>{aiError}</p>
-                                )}
-                                <div style={{ textAlign: "right", padding: "8px 0" }}>
-                                    <button
-                                        onClick={handleGenerateSummary}
-                                        style={{ fontSize: 11, color: "#64748b", background: "none", border: "none", cursor: "pointer", textDecoration: "underline" }}
-                                    >
-                                        Regenerate
-                                    </button>
-                                </div>
-                            </>
+                        {aiAnalysis && <SummaryPanel analysis={aiAnalysis} legacyBadge segments={segments} onJumpToEvidence={handleJumpToEvidence} />}
+                        <div className={aiAnalysis ? "hu-unavailable" : "tv-empty"} role="status">
+                            {!aiAnalysis && <div className="tv-empty-icon" aria-hidden="true">✨</div>}
+                            <p className="tv-empty-text">AI summaries are not set up on this deployment.</p>
+                            <p className="hu-note">Whoever runs this site needs to turn on Firebase AI Logic to make new summaries.</p>
+                        </div>
+                    </div>
+                )}
+
+                {activeTab === "summary" && hybridEnabled && (
+                    <div className="tv-body">
+                        <HybridSummaryPane
+                            segments={segments}
+                            confidential={confidential}
+                            hasAnalysis={!!aiAnalysis}
+                            onAnalysis={handleHybridAnalysis}
+                            onConfidentialChange={handleConfidentialChange}
+                            live={liveSignals}
+                        />
+
+                        {aiAnalysis && <SummaryPanel analysis={aiAnalysis} legacyBadge segments={segments} onJumpToEvidence={handleJumpToEvidence} />}
+                        {saveNote && (
+                            <p className={`hu-save${saveNote.kind === "warn" ? " hu-save--warn" : ""}`} role="status">{saveNote.text}</p>
                         )}
                     </div>
                 )}

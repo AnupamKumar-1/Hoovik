@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
 import { io } from "socket.io-client";
+import { createLiveHistory } from "../ai/services/liveHistory.js";
 
 const EMOTION_URL =
     import.meta.env.VITE_EMOTION_SOCKET_URL ||
@@ -14,6 +15,10 @@ export default function useEmotionSocket({ setEmotionsMap, updateParticipantMedi
     const poolRef = useRef(new Map());
     const setEmotionsMapRef = useRef(setEmotionsMap);
     const serverCapsRef = useRef({ targetFps: 5, suggestedFps: null, modalityStaleSec: 3 });
+    // Whole-meeting history, down-sampled, kept beside the 20-reading overlay state and not cleared when a
+    // person leaves. Read once at the end of the meeting; never sent anywhere (Part 8b).
+    const liveHistoryRef = useRef(null);
+    if (liveHistoryRef.current === null) liveHistoryRef.current = createLiveHistory();
 
     useEffect(() => {
         setEmotionsMapRef.current = setEmotionsMap;
@@ -40,6 +45,16 @@ export default function useEmotionSocket({ setEmotionsMap, updateParticipantMedi
             const scoreRaw = result?.confidence ?? result?.score ?? result?.probability;
             const score = typeof scoreRaw === "number" ? scoreRaw : Number(scoreRaw) || 0;
             if (score < 0.05) return;
+
+            try {
+                liveHistoryRef.current.record(participantId, {
+                    label,
+                    score,
+                    ts: Date.now(),
+                    modality: result?.modality ?? null,
+                    anomaly: result?.anomaly ?? false,
+                });
+            } catch { }
 
             setEmotionsMapRef.current((prev) => {
                 const existing = prev[participantId] || [];
@@ -176,7 +191,10 @@ export default function useEmotionSocket({ setEmotionsMap, updateParticipantMedi
         };
     }, [releaseSocket]);
 
+    const getLiveHistory = useCallback(() => liveHistoryRef.current.snapshot(), []);
+
     return {
+        getLiveHistory,
         ensureSocket,
         getSocketForParticipant,
         releaseSocket,

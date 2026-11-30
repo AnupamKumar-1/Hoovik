@@ -19,6 +19,11 @@ const apiClient = axios.create({
 const SUPPORTS_GLOBAL_MEETINGS =
   import.meta.env.VITE_SUPPORTS_GLOBAL_MEETINGS === "false" ? false : true;
 
+// Pages that work without signing in. A rejected (stale) token still clears the stored login there,
+// but must not move the visitor away from the page they opened.
+const PUBLIC_PATHS = ["/demo"];
+const onPublicPath = () => PUBLIC_PATHS.includes((globalThis.location?.pathname ?? "").replace(/\/+$/, ""));
+
 function readToken() {
   return getStoredToken();
 }
@@ -91,7 +96,7 @@ export const AuthProvider = ({ children }) => {
 
       setUserData(null);
 
-      if (redirect) {
+      if (redirect && !onPublicPath()) {
         try {
           router("/auth");
         } catch {
