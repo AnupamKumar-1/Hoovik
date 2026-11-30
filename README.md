@@ -48,6 +48,10 @@ AI summaries and "Ask this meeting" no longer run on the Hoovik server. They now
   &nbsp;
   <a href="https://github.com/AnupamKumar-1/Hoovik/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/AnupamKumar-1/Hoovik/ci.yml?style=for-the-badge&label=CI" alt="CI" /></a>
   &nbsp;
+  <a href="https://firebase.google.com/docs/ai-logic"><img src="https://img.shields.io/badge/Firebase-AI_Logic-FFCA28?style=for-the-badge&logo=firebase&logoColor=black" alt="Firebase AI Logic" /></a>
+  &nbsp;
+  <a href="https://cloud.google.com/"><img src="https://img.shields.io/badge/Google_Cloud-Hosted-4285F4?style=for-the-badge&logo=googlecloud&logoColor=white" alt="Google Cloud" /></a>
+  &nbsp;
   <img src="https://img.shields.io/badge/License-MIT-534AB7?style=for-the-badge" />
   &nbsp;
   <img src="https://img.shields.io/badge/PRs-Welcome-1D9E75?style=for-the-badge" />
@@ -76,7 +80,11 @@ AI summaries and "Ask this meeting" no longer run on the Hoovik server. They now
 
 <br/><br/>
 
-![Hoovik demo](docs/src/Hoovik.gif)
+<a href="https://www.youtube.com/watch?v=DeuQzzWfdU4">
+  <img src="https://img.youtube.com/vi/DeuQzzWfdU4/maxresdefault.jpg" alt="Hoovik demo video: watch on YouTube" width="900" />
+</a>
+
+<sub>▶ <a href="https://www.youtube.com/watch?v=DeuQzzWfdU4">Watch the demo on YouTube</a></sub>
 
 </div>
 
