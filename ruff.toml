@@ -1,0 +1,8 @@
+# Shared lint settings for the Python services (emotion_service, transcript_service).
+# Ruff finds this file by walking up from the directory it is run in.
+#
+# The rule set is selected explicitly so a newer ruff release cannot start enforcing
+# extra rule families (BLE, S, UP, RUF, TRY, I, ...) and fail CI on code that did not change.
+[lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E402", "F401", "F403", "F405", "F541", "F841"]

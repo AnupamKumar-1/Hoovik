@@ -111,10 +111,10 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Install ruff
-        run: pip install ruff
+        run: pip install "ruff==0.17.6"
 
       - name: Lint
-        run: ruff check . --ignore E402,F401,F403,F405,F541,F841
+        run: ruff check .
 
       - name: Python compile check
         run: python -m py_compile app.py
@@ -146,10 +146,10 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Install ruff
-        run: pip install ruff
+        run: pip install "ruff==0.17.6"
 
       - name: Lint
-        run: ruff check . --ignore E402,F401,F403,F405,F541,F841
+        run: ruff check .
 
       - name: Python compile check
         run: python -m py_compile app.py
