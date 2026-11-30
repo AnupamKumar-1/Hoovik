@@ -11,8 +11,6 @@ import "../config/passport.js";
 import "./models/user.model.js";
 import "./models/meeting.model.js";
 import "./models/transcriptRequest.model.js";
-import "./models/ragChunk.model.js";
-import "./models/ragSession.model.js";
 import userRoutes from "./routes/users.routes.js";
 import roomsRoutes from "./routes/rooms.js";
 import meetingsRoutes from "./routes/meetings.routes.js";
@@ -23,7 +21,6 @@ import { logout } from "./controllers/user.controller.js";
 import { connectRedis, redisPub, redisSub } from "./infra/redis.js";
 import transcriptProxyRoutes from "./routes/transcriptProxy.routes.js";
 import transcriptRequestRoutes from "./routes/transcriptRequests.routes.js";
-import ragRoutes from "./routes/rag.routes.js";
 
 const allowedOrigins = [
   "http://localhost:3000",
@@ -58,7 +55,6 @@ app.use("/api/v1/meetings", meetingsRoutes);
 app.use("/api/v1/health", healthRoutes);
 
 app.use("/api/v1/transcript-requests", transcriptRequestRoutes);
-app.use("/api/v1/rag", ragRoutes);
 
 app.post("/api/v1/auth/logout", passport.authenticate("jwt", { session: false }), logout);
 

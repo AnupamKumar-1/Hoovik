@@ -6,6 +6,7 @@ import {
   resetMediaController,
 } from "../utils/mediaController";
 import { notifyLocalStreamReady } from "./useWebRTC";
+import { collectAnchors, persistLiveHistory } from "../ai/services/liveHistory.js";
 
 const _activeRooms = new Set();
 
@@ -417,7 +418,7 @@ export default function useMeetingLifecycle({
     localStorage.removeItem("pending_transcript_code");
   }
 
-  async function endMeeting(emotionsMap = {}) {
+  async function endMeeting(emotionsMap = {}, { getLiveHistory } = {}) {
     if (!isHostRef.current) {
       await leaveCall();
       return;
@@ -447,6 +448,15 @@ export default function useMeetingLifecycle({
       });
       participantNames["local"] = localStorage.getItem("displayName") || "Host";
       localStorage.setItem(`emotionNames:${code}`, JSON.stringify(participantNames));
+    } catch { }
+
+    // Whole-meeting live history and when each person's recording started, kept in this browser for the on-device
+    // emotion-vs-speech check (Part 8b). Separate keys: `emotions:<CODE>` above is what the cloud summary sends.
+    try {
+      persistLiveHistory(localStorage, code, {
+        history: typeof getLiveHistory === "function" ? getLiveHistory() : {},
+        anchors: collectAnchors(recordersRef.current, participantsMetaRef.current),
+      });
     } catch { }
 
     const participantsSnapshot = JSON.parse(JSON.stringify(participantsMetaRef.current || []));

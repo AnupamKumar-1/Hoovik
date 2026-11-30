@@ -1,6 +1,6 @@
 # Hoovik Backend (Node.js)
 
-A Node.js/Express HTTP and WebSocket server that manages real-time video-meeting rooms, chat, transcription storage, user authentication, and a RAG (Retrieval-Augmented Generation) pipeline. The implementation uses MongoDB for persistence, Redis for ephemeral state and distributed locking, Socket.IO with a Redis adapter for multi-process event fan-out, BullMQ for background indexing jobs, and Nomic + Groq APIs for embeddings and LLM inference.
+A Node.js/Express HTTP and WebSocket server that manages real-time video-meeting rooms, chat, transcription storage, and user authentication. The implementation uses MongoDB for persistence, Redis for ephemeral state and distributed locking, and Socket.IO with a Redis adapter for multi-process event fan-out. The server calls no AI provider: summaries and Ask-this-meeting run in the browser (see `docs/hybrid-rag-notes.md`).
 
 ---
 
@@ -52,7 +52,6 @@ The following capabilities are directly evidenced by source code:
 - **Transcript persistence** with upsert-on-conflict semantics, Redis caching (default TTL `300` seconds), and noise-line filtering (`transcript.service.js`).
 - **Transcript proxy** — forwards multipart requests to an external service at `process.env.Ts_SERVICE_URL` (`transcriptProxy.routes.js`).
 - **Transcript access requests** — participants can request host approval to view a transcript; hosts can approve or deny via `transcriptRequest.service.js`; socket notifications are sent to host and requester.
-- **RAG pipeline** — transcripts can be indexed into vector chunks (Nomic embeddings via `nomic-embed-text-v1.5`), queried via MMR-reranked semantic search, and answered by a Groq LLM (`llama-3.3-70b-versatile`); session history is persisted in `RagSession`; background indexing runs in a BullMQ worker.
 - **Latency instrumentation** using `process.hrtime.bigint()` written to a per-port log file under `logs/latency-<PORT>.log` (`latency.service.js`).
 - **Inactive meeting cleanup** running on a `setInterval` of `3,600,000` ms (1 hour) inside `meeting.model.js:cleanupOldMeetings`; removes documents with `active: false` and `updatedAt` older than 24 hours by default.
 
@@ -71,7 +70,6 @@ flowchart TD
         R_Transcripts["/api/v1/transcripts"]
         R_Proxy["/api/v1/transcripts/proxy"]
         R_TReqs["/api/v1/transcript-requests"]
-        R_RAG["/api/v1/rag"]
     end
 
     subgraph WS ["WebSocket Layer (Socket.IO)"]
@@ -83,7 +81,6 @@ flowchart TD
         US[user.service.js]
         TS[transcript.service.js]
         TRS[transcriptRequest.service.js]
-        RAGS[rag.service.js]
     end
 
     subgraph Repositories ["Data-Access"]
@@ -99,12 +96,9 @@ flowchart TD
         Redis[(Redis)]
         Lock[redisLock.js]
         RU[redis.utils.js]
-        BullMQ[BullMQ Worker]
     end
 
     ExtTS["External Transcript Service\n(Ts_SERVICE_URL)"]
-    Nomic["Nomic Embedding API"]
-    Groq["Groq LLM API"]
 
     Client -- "REST" --> HTTP
     Client -- "ws/wss" --> WS
@@ -115,7 +109,6 @@ flowchart TD
     R_Rooms --> RR
     R_Proxy --> ExtTS
     R_TReqs --> TRS
-    R_RAG --> RAGS
 
     SC --> SS
     SS --> SR
@@ -124,7 +117,6 @@ flowchart TD
     US --> UR
     TS --> TR
     TRS --> TRR
-    RAGS --> BullMQ
 
     UR --> Mongo
     TR --> Mongo
@@ -137,9 +129,6 @@ flowchart TD
     TS --> RU
     RU --> Redis
     Lock --> Redis
-    BullMQ --> Nomic
-    BullMQ --> Mongo
-    RAGS --> Groq
 ```
 
 ### Process Model
@@ -250,7 +239,7 @@ sequenceDiagram
 Entry point. Configures:
 - `trust proxy: 1` for correct IP extraction behind a reverse proxy.
 - CORS allowlist: `http://localhost:3000` is always allowed and one production origin can be supplied via `CLIENT_ORIGIN`. Supporting multiple production origins currently requires code changes.
-- Route mounting order (proxy route registered before the generic transcript route to prevent shadowing; `transcript-requests` and `rag` routes also mounted).
+- Route mounting order (proxy route registered before the generic transcript route to prevent shadowing; the `transcript-requests` routes are also mounted).
 - Sequential startup: MongoDB → Redis → HTTP listen → Socket.IO init.
 - A catch-all `404` handler for unmatched `/api` routes.
 - A global Express error middleware returning `{ success: false, message }`.
@@ -294,8 +283,7 @@ Partial upload state is tracked via:
 - **Cache**: Redis TTL `TRANSCRIPT_CACHE_TTL_SEC` (default `300` seconds); separate keys for by-`_id` (`transcript:cache:<id>`) and by-`meetingCode` (`transcript:cache:code:<code>`) lookups.
 - **Rate limiting**: `TRANSCRIPT_RATE_LIMIT_MAX` (default `30`) requests per `TRANSCRIPT_RATE_LIMIT_WIN_SEC` (default `60`) seconds per `userId`. Implemented via `safeRedisIncr` + `safeRedisExpire` (two commands, not a Lua script). Redis key: `transcript:rate:<uid>`.
 - **Transcript access grants**: `getTranscriptService` and `listTranscriptsService` also check `TranscriptRequest` documents with `status: "approved"` for the requesting `userId`; approved requesters can read transcripts they don't own.
-- **AI summary generation** (`generateAiSummaryService`): calls Groq (`https://api.groq.com/openai/v1/chat/completions`) with model `llama-3.1-8b-instant`. The prompt is built by `buildGroqPrompt` from two sources: (1) `metadata.segments` — Whisper NLP output with speaker label, timestamp, and `nlp_emotion` per segment; and (2) optional live emotion data (`emotionData`, `emotionNames`) sent in the request body by the client. Speaker identity resolution is performed by `buildSpeakerLiveMap`, which normalises display names and matches Whisper diarization labels to participant user IDs via exact then prefix name comparison. Each segment is annotated with the matched participant's live facial/audio emotion events captured within that segment's time window; unresolved speakers include all participants' events as `live_unmatched=[]`. The prompt instructs the model to identify discrepancies where `nlp_emotion` contradicts live capture. The response JSON includes `discrepancies` (array of `{ participant, at_sec, said, nlp_emotion, live_emotion, modality, note }`), `live_dominant_emotion` per speaker in `speaker_stats`, and the standard `summary`, `key_points`, `insights`, and `emotional_moments` fields. Response is parsed as JSON inside a dedicated `try/catch`; if the model returns malformed output, the error is logged with the first 200 characters of the raw response and the service returns `502` with `"AI provider returned invalid response"` rather than propagating the parse exception. Parsed result is saved to `Transcript.aiSummary` via `findByIdAndUpdate($set)`; both by-`_id` and by-`meetingCode` Redis cache keys are invalidated on save.
-- **AI summary rate limiting**: `AI_SUMMARY_RATE_LIMIT_MAX` (default `2`) requests per `AI_SUMMARY_RATE_LIMIT_WIN_SEC` (default `7,200`) seconds per `userId`; Redis key `transcript:aisummary:rate:<uid>`. Applied to both `generateAiSummaryService` and `updateAiSummaryService`. Implemented via `safeRedisIncr` + `safeRedisExpire`.
+- **Saving AI summaries** (`updateAiSummaryService`): summaries are made in the browser (Firebase AI Logic) and saved here. The body is rebuilt from a whitelist (`sanitizeClientSummary`), a valid `provenance.source` is required, and the save has its own limiter, `CLIENT_SUMMARY_RATE_LIMIT_MAX` (default `30`) per `CLIENT_SUMMARY_RATE_LIMIT_WIN_SEC` (default `3600`) seconds per `userId`; Redis key `transcript:clientsummary:rate:<uid>`. The server no longer calls an AI provider to make summaries.
 
 ### `src/services/user.service.js`
 
@@ -316,17 +304,6 @@ Manages transcript access requests from participants to meeting hosts:
 - `resolveRequestService`: verifies the caller is the meeting's host (by `ownerId` or `hostId`), updates status to `"approved"` or `"denied"`, notifies the requester via socket (`notifyUserOfResolution`).
 - `listPendingRequestsService`: returns all requests where the caller is host, with a `pendingCount`.
 - `myRequestsService`: returns all requests submitted by the authenticated user.
-
-### `src/services/rag.service.js`
-
-Implements a full RAG pipeline on top of indexed transcripts:
-- **Chunking**: if `metadata.segments` exists, builds segment-based chunks with speaker attribution and timestamps; otherwise builds sliding-window word chunks. Summary chunks are built from `aiSummary` fields. Chunk size: `RAG_CHUNK_TOKENS` (default `600` tokens estimated as `length / 4`); overlap: `RAG_CHUNK_OVERLAP` (default `100` tokens).
-- **Embedding**: uses Nomic API (`nomic-embed-text-v1.5`) in batches of 96; embeddings are cached in Redis (`rag:embed:<sha256>`, TTL 7 days).
-- **Background indexing**: `indexTranscriptService` enqueues a BullMQ job (`transcriptIndexing` queue); the `indexWorker` Worker processes it asynchronously, deletes old `RagChunk` documents, inserts new ones via `insertMany`, and writes status/checksum to Redis. Status key: `rag:index:status:<transcriptId>`. Duplicate indexing is detected via a SHA-256 checksum of `rawText + segments + aiSummary`.
-- **Retrieval**: `retrieveChunks` uses MongoDB `$vectorSearch` against `vector_index` on the `embedding` field. The ANN candidate pool size is `Math.max(RETRIEVAL_TOP_K, vectorLimit * 10, 100)` where `vectorLimit = Math.max(MMR_FINAL_K * 2, 10)`; `$vectorSearch` returns up to `vectorLimit` documents, which are then re-ranked with MMR (`RAG_MMR_LAMBDA` default `0.6`, `RAG_MMR_FINAL_K` default `5`).
-- **LLM answering**: uses Groq (`llama-3.3-70b-versatile`); supports streaming (SSE) when `res.write` is available. Session history is tracked in `RagSession` (TTL: 24 h via MongoDB TTL index on `lastActivityAt`); context window: `SESSION_CONTEXT_WINDOW` (default `30` messages, sliced to last 30).
-- **Rate limiting**: index — `RAG_INDEX_RATE_MAX` (default `5`) per `RAG_INDEX_RATE_WIN_SEC` (default `3,600` s); query — `RAG_QUERY_RATE_MAX` (default `20`) per `RAG_QUERY_RATE_WIN_SEC` (default `3,600` s).
-- **Authorization**: same `isAuthorized` check as transcript service; legacy docs (no `ownerId` and no `hostSecretHash`) are accessible without auth; approved `TranscriptRequest` records also grant access.
 
 ### `src/observability/latency/latency.service.js`
 
@@ -423,10 +400,8 @@ Stateless utility functions: `sleep`, `hashBuffer`, `hashFile`, `sha256Hex` (use
 | `TRANSCRIPT_NOISE_MAX_CHAR_REPEAT` | `4` | Maximum consecutive identical-char run before a word is flagged |
 | `TRANSCRIPT_NOISE_MIN_ALPHA_RATIO` | `0.6` | Minimum alpha-character ratio for noise filter |
 | `TRANSCRIPT_NOISE_MIN_LINES` | `1` | Minimum clean lines required after noise filtering |
-| `GROQ_API_KEY` | — | Groq API key for AI summary generation and RAG LLM queries; required for `POST /:id/summary` and `POST /rag/:id/query` |
-| `NOMIC_API_KEY` | — | Nomic API key for RAG embedding; required for `POST /rag/:id/index` and `POST /rag/:id/query` |
-| `AI_SUMMARY_RATE_LIMIT_MAX` | `2` | AI summary requests per window per user |
-| `AI_SUMMARY_RATE_LIMIT_WIN_SEC` | `7200` | AI summary rate limit window in seconds |
+| `CLIENT_SUMMARY_RATE_LIMIT_MAX` | `30` | Summary saves (`PATCH /:id/summary`) per window per user |
+| `CLIENT_SUMMARY_RATE_LIMIT_WIN_SEC` | `3600` | Summary save rate limit window in seconds |
 | `METRIC_TTL_SEC` | `2592000` (30 days) | TTL applied to `transcript:requests:*` metric counters on first increment; counters reset after this period |
 | `LOGIN_RATE_MAX` | `10` | Login attempts per window |
 | `LOGIN_RATE_WIN_SEC` | `60` | Login rate window in seconds |
@@ -440,20 +415,6 @@ Stateless utility functions: `sleep`, `hashBuffer`, `hashFile`, `sha256Hex` (use
 | `MAX_NAME_LEN` | `100` | Max user name length in user.service.js |
 | `MAX_USERNAME_LEN` | `50` | Max username length |
 | `MAX_MEETINGCODE_LEN` | `32` | Max meeting code length |
-| `RAG_CHUNK_TOKENS` | `600` | Target token count per RAG chunk |
-| `RAG_CHUNK_OVERLAP` | `100` | Token overlap between adjacent chunks |
-| `RAG_RETRIEVAL_TOP_K` | `30` | Candidate pool size before MMR reranking |
-| `RAG_MMR_LAMBDA` | `0.6` | MMR relevance vs diversity trade-off |
-| `RAG_MMR_FINAL_K` | `5` | Final chunks returned after MMR |
-| `RAG_LLM_MODEL` | `llama-3.3-70b-versatile` | Groq model for RAG answers |
-| `RAG_EMBED_MODEL` | `nomic-embed-text-v1.5` | Nomic embedding model |
-| `RAG_LLM_MAX_TOKENS` | `1024` | Max tokens for LLM answer |
-| `RAG_LLM_TEMPERATURE` | `0.2` | LLM temperature for RAG answers |
-| `RAG_SESSION_CONTEXT_WINDOW` | `30` | Max messages kept in RAG session history |
-| `RAG_QUERY_RATE_MAX` | `20` | RAG queries per rate window per user |
-| `RAG_QUERY_RATE_WIN_SEC` | `3600` | RAG query rate limit window in seconds |
-| `RAG_INDEX_RATE_MAX` | `5` | RAG index requests per rate window per user |
-| `RAG_INDEX_RATE_WIN_SEC` | `3600` | RAG index rate limit window in seconds |
 
 ---
 
@@ -611,8 +572,8 @@ Service-level rate limit: 30 requests per 60 seconds per `userId` (tracked in Re
 | `POST` | `/` | Optional JWT (`aAuth`) | Body: `{ meetingCode, transcriptText, fileName?, metadata? }`. Requires `x-host-secret` header or valid JWT. |
 | `GET` | `/` | Optional JWT (`aAuth`) | Query: `meeting_code?`, `limit?`. Returns `{ transcripts }`. List query uses `{ ownerId: userId }` if JWT present, else `{ hostSecretHash: secretHash }`. Also includes transcripts from approved `TranscriptRequest` records. |
 | `GET` | `/:id` | Optional JWT (`aAuth`) | `id` may be a MongoDB ObjectId or `meetingCode`. Returns `{ transcript }`. Also accessible via approved `TranscriptRequest`. |
-| `POST` | `/:id/summary` | Optional JWT (`aAuth`) | Body: `{ emotionData?, emotionNames? }` — live emotion snapshot from `localStorage` keyed by participant user ID. Generates AI summary via Groq (`llama-3.1-8b-instant`) from `metadata.segments` annotated with live emotion events per segment; identifies NLP-vs-live discrepancies; saves full result (including `discrepancies` array) to `aiSummary` field. Rate limited: 2 per 2 hours per user. |
-| `PATCH` | `/:id/summary` | Optional JWT (`aAuth`) | Saves a pre-built `aiSummary` object to the transcript; invalidates Redis cache. Rate limited: 2 per 2 hours per user. |
+| `PATCH` | `/:id/summary` | Optional JWT (`aAuth`) | Saves a summary made in the browser. The body is rebuilt from a whitelist and must carry `provenance.source` (`on-device` or `cloud`); invalidates the Redis cache. Rate limited per user (`CLIENT_SUMMARY_RATE_LIMIT_*`). There is no server-side summary generation: `POST /:id/summary` was removed. |
+| `PATCH` | `/:id/privacy` | Optional JWT (`aAuth`) | Body: `{ privacy: "standard" \| "confidential" }`. Owner or host-secret holder only. |
 
 ### Transcript Proxy — `/api/v1/transcripts/proxy`
 
@@ -628,18 +589,6 @@ Service-level rate limit: 30 requests per 60 seconds per `userId` (tracked in Re
 | `GET` | `/mine` | JWT (required) | Returns all requests submitted by the authenticated user. |
 | `GET` | `/host` | JWT (required) | Returns requests where the caller is host. Query: `status?` (default `"pending"`). Also returns `pendingCount`. |
 | `PATCH` | `/:id/resolve` | JWT (required) | Body: `{ status: "approved" \| "denied" }`. Host only. Notifies requester via socket. |
-
-### RAG Routes — `/api/v1/rag`
-
-Route-level rate limit: 200 requests per 60 seconds per IP.
-
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `POST` | `/:id/index` | Optional JWT | Enqueues background indexing of transcript into vector chunks. Returns `202` when indexing starts, `200` when already ready with same checksum, `409` when already in progress. |
-| `GET` | `/:id/index` | Optional JWT | Returns `{ indexStatus, chunkCount, transcriptId, meetingCode }`. Status: `not_indexed`, `indexing`, `ready`, `failed`, `no_content`. |
-| `POST` | `/:id/query` | Optional JWT | Body: `{ question }`. Returns `{ answer, sources, sessionId, latencyMs }`. Supports SSE streaming. Rate limited: 20/hour per user. |
-| `GET` | `/:id/session` | Optional JWT | Returns the current RAG session messages and token usage for the authenticated user. |
-| `DELETE` | `/:id/session` | Optional JWT | Clears the RAG session for the authenticated user. |
 
 ---
 
@@ -701,8 +650,6 @@ The following are implementation-level observations, not benchmarks:
 - **Transcript noise filter** runs synchronously in the service layer before any DB or Redis I/O; complexity is O(n) in transcript line count.
 - **`SOCKET_MAX_HTTP_BUFFER`** defaults to `100 MiB`, accommodating binary chunk uploads over the WebSocket connection.
 - **Partial uploads** are bounded by `PARTIAL_UPLOAD_MAX_BYTES` (default `200 MiB`) and expire after `PARTIAL_UPLOAD_TTL_MS` (default `600,000` ms).
-- **RAG embedding cache** stores Nomic vectors in Redis (`rag:embed:<sha256>`, TTL 7 days), avoiding redundant embedding API calls for identical text.
-- **RAG indexing** uses BullMQ to offload chunk parsing and batch embedding from the HTTP request cycle; `$vectorSearch` with MMR reranking retrieves the most relevant and diverse chunks per query.
 
 ---
 
@@ -716,7 +663,7 @@ The following are implementation-level observations, not benchmarks:
 { "level": "info|warn|error", "service": "<name>", "msg": "<message>", "<key>": "<value>", "ts": "<ISO8601>" }
 ```
 
-Services using this logger: `user`, `transcript`, `socket`, `redis`, `rag`, `transcript-request`.
+Services using this logger: `user`, `transcript`, `socket`, `redis`, `transcript-request`.
 
 ### Latency Log
 
@@ -761,7 +708,6 @@ On each process start a `[PROCESS START]` marker is appended to the log file; en
 - **Transcript duplicate key (`11000`)**: `createTranscriptDoc` uses `findOneAndUpdate` with `upsert: true` as its primary write path, avoiding most race-condition conflicts. If the upsert itself throws a duplicate-key error (`11000`) due to a concurrent write race, the catch block falls back to `findOne` to return the existing document.
 - **MongoDB connection failure at startup**: `process.exit(1)`.
 - **Redis connection failure at startup**: `process.exit(1)`.
-- **BullMQ worker failure**: logged via `indexWorker.on("failed", ...)` with job ID and error message; Redis status key is set to `"failed"` with a 1-hour TTL.
 
 ---
 
@@ -786,8 +732,6 @@ The following mitigations are implemented in source:
 - **Transcript create/update**: `createTranscriptService` now runs the same `isAuthorized` check as read/update endpoints before overwriting an existing transcript document.
 - **Chat relay**: `handleChatMessage` now rejects messages whose meeting code does not match the socket's joined room.
 - **TLS on Redis**: all three Redis clients in `redis.js` enable TLS conditionally — `socket.tls: true` is set only when `REDIS_URL` starts with `rediss://`. Plain `redis://` URLs connect without TLS, supporting local development without infrastructure workarounds.
-- **RAG authorization**: `indexTranscriptService`, `getIndexStatusService`, and `ragQueryService` all apply the same `isAuthorized` check as the transcript service; legacy docs (no `ownerId` and no `hostSecretHash`) are open-access; approved `TranscriptRequest` records also grant access.
-- **RAG question sanitisation**: user questions are truncated to 2,000 characters and HTML tags are stripped before being sent to the LLM.
 
 ---
 
@@ -801,9 +745,7 @@ The following are grounded in implementation constraints visible in the source:
 
 3. **`User` model has no `token` field**: `user.model.js` declares only `name`, `username`, and `password` — there is no `token` field. Any prior reference to an unused `token` field no longer applies.
 
-4. **BullMQ worker shares the same process**: the `indexWorker` is instantiated inline in `rag.service.js` and runs in the same Node.js process as the HTTP server. Under heavy indexing load it may delay HTTP request processing. Under sustained indexing load, event-loop contention may increase WebSocket and HTTP response latency because indexing workers are not isolated into a dedicated process.
-
-5. **`MAX_CHUNKS` effective value depends on `config.json`**: `socket.service.js` reads `cfg.upload?.maxChunks ?? 50000` — if `config.json` does not define `upload.maxChunks`, the fallback is `50,000`. Set `upload.maxChunks` explicitly in `config.json` to control this limit; do not rely on the fallback.
+4. **`MAX_CHUNKS` effective value depends on `config.json`**: `socket.service.js` reads `cfg.upload?.maxChunks ?? 50000` — if `config.json` does not define `upload.maxChunks`, the fallback is `50,000`. Set `upload.maxChunks` explicitly in `config.json` to control this limit; do not rely on the fallback.
 
 ---
 
@@ -823,4 +765,4 @@ The following are grounded in implementation constraints visible in the source:
 > - ~~Refresh token body fallback in `refreshTokenService` and `logoutService`~~ — both functions now read exclusively from `req.cookies.refreshToken`
 > - ~~Redis metric counters accumulate indefinitely~~ — `incr()` in `transcript.service.js` now applies `METRIC_TTL_SEC` (default 30 days) on first increment; counters reset each period
 > - ~~Participant map serialisation: full map read/write on every event~~ — `meeting:participants:<code>` migrated from a JSON String key to a Redis Hash; join/reconnect/leave/meta updates now use targeted `HSET`/`HDEL` on individual fields; `HGETALL` is used only for full-room participant broadcasts
-> - ~~AI summary prompt uses only Whisper NLP emotion; live emotion data unused~~ — `generateAiSummaryService` now accepts `{ emotionData, emotionNames }` from the request body; `buildGroqPrompt` annotates each Whisper segment with the matched participant's live facial/audio emotion events via `buildSpeakerLiveMap`; response schema extended with `discrepancies` array and `live_dominant_emotion` per speaker
+> - ~~AI summary prompt uses only Whisper NLP emotion; live emotion data unused~~ — live emotion readings are now compared with speech emotion in the browser (`frontend/src/ai/services/discrepancy.js`); the server-side Groq prompt that did this was removed

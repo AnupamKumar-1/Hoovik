@@ -11,16 +11,24 @@ import {
     findTranscriptById,
     findTranscriptByCode,
     listTranscriptDocs,
+    updateTranscriptPrivacy,
+    updateTranscriptAiSummary,
 } from "../data-access/transcript.repository.js";
 import { TranscriptRequest } from "../models/transcriptRequest.model.js";
+import { sanitizeClientSummary } from "../utils/clientSummary.utils.js";
+import {
+    isValidPrivacy,
+    privacyOf,
+    withPrivacy,
+} from "../utils/privacy.utils.js";
 
 const TRANSCRIPT_MAX_TEXT_LENGTH = parseInt(process.env.TRANSCRIPT_MAX_TEXT_LENGTH || "500000", 10);
 const TRANSCRIPT_CACHE_TTL_SEC = parseInt(process.env.TRANSCRIPT_CACHE_TTL_SEC || "300", 10);
 const TRANSCRIPT_RATE_LIMIT_MAX = parseInt(process.env.TRANSCRIPT_RATE_LIMIT_MAX || "30", 10);
 const TRANSCRIPT_RATE_LIMIT_WIN_SEC = parseInt(process.env.TRANSCRIPT_RATE_LIMIT_WIN_SEC || "60", 10);
 
-const AI_SUMMARY_RATE_LIMIT_MAX = parseInt(process.env.AI_SUMMARY_RATE_LIMIT_MAX || "2", 10);
-const AI_SUMMARY_RATE_LIMIT_WIN_SEC = parseInt(process.env.AI_SUMMARY_RATE_LIMIT_WIN_SEC || "7200", 10);
+const CLIENT_SUMMARY_RATE_LIMIT_MAX = parseInt(process.env.CLIENT_SUMMARY_RATE_LIMIT_MAX || "30", 10);
+const CLIENT_SUMMARY_RATE_LIMIT_WIN_SEC = parseInt(process.env.CLIENT_SUMMARY_RATE_LIMIT_WIN_SEC || "3600", 10);
 
 const NOISE_MIN_WORDS = parseInt(process.env.TRANSCRIPT_NOISE_MIN_WORDS || "4", 10);
 const NOISE_MIN_UNIQUE_RATIO = parseFloat(process.env.TRANSCRIPT_NOISE_MIN_UNIQUE_RATIO || "0.4");
@@ -42,7 +50,7 @@ export const RKEYS = {
     metricTotal: () => "transcript:requests:total",
     metricCached: () => "transcript:requests:cached",
     metricFailed: () => "transcript:requests:failed",
-    aiSummaryRate: (uid) => `transcript:aisummary:rate:${uid}`,
+    clientSummaryRate: (uid) => `transcript:clientsummary:rate:${uid}`,
 };
 
 const log = makeLogger("transcript");
@@ -97,12 +105,29 @@ export async function isRateLimited(userId) {
     return count > TRANSCRIPT_RATE_LIMIT_MAX;
 }
 
-async function isAiSummaryRateLimited(userId) {
+// Summaries are made in the browser (on-device or Firebase AI Logic) and saved here, so this limit
+// only protects the save route.
+async function isClientSummaryRateLimited(userId) {
     if (!userId) return false;
-    const key = RKEYS.aiSummaryRate(userId);
+    const key = RKEYS.clientSummaryRate(userId);
     const count = await safeRedisIncr(key);
-    if (count === 1) await safeRedisExpire(key, AI_SUMMARY_RATE_LIMIT_WIN_SEC);
-    return count > AI_SUMMARY_RATE_LIMIT_MAX;
+    if (count === 1) await safeRedisExpire(key, CLIENT_SUMMARY_RATE_LIMIT_WIN_SEC);
+    return count > CLIENT_SUMMARY_RATE_LIMIT_MAX;
+}
+
+async function findDocByIdOrCode(idOrCode) {
+    const isMongoId = /^[a-f\d]{24}$/i.test(idOrCode);
+    let doc = null;
+    if (isMongoId) doc = await findTranscriptById(idOrCode);
+    if (!doc) doc = await findTranscriptByCode(idOrCode.toUpperCase());
+    return doc;
+}
+
+async function invalidateTranscriptCache(doc) {
+    await Promise.all([
+        safeRedisDel(RKEYS.cacheById(String(doc._id))),
+        safeRedisDel(RKEYS.cacheByCode(String(doc.meetingCode))),
+    ]);
 }
 
 function hasExcessiveCharRepeat(word) {
@@ -143,235 +168,6 @@ export function isNoiseLine(line) {
     return false;
 }
 
-const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
-
-function normalizeName(n) {
-    return String(n || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function buildSpeakerLiveMap(segments, emotionData, emotionNames) {
-    const pidToName = {};
-    for (const [pid, name] of Object.entries(emotionNames)) {
-        pidToName[pid] = String(name || pid);
-    }
-
-    const whisperLabels = [...new Set(segments.map((s) => s.speaker).filter(Boolean))];
-    const pidTimelines = {};
-    for (const [pid, history] of Object.entries(emotionData)) {
-        if (!Array.isArray(history)) continue;
-        pidTimelines[pid] = history
-            .map((e) => ({
-                label: e.label,
-                score: e.score,
-                modality: e.modality || "unknown",
-                anomaly: Boolean(e.anomaly),
-                tSec: (e.ts || 0) / 1000,
-            }))
-            .sort((a, b) => a.tSec - b.tSec);
-    }
-
-    const whisperToPid = {};
-    for (const wLabel of whisperLabels) {
-        const wNorm = normalizeName(wLabel);
-        let matched = null;
-
-        for (const [pid, name] of Object.entries(pidToName)) {
-            if (normalizeName(name) === wNorm) { matched = pid; break; }
-        }
-
-        if (!matched) {
-            for (const [pid, name] of Object.entries(pidToName)) {
-                const nNorm = normalizeName(name);
-                if (nNorm.startsWith(wNorm) || wNorm.startsWith(nNorm)) { matched = pid; break; }
-            }
-        }
-        if (matched) whisperToPid[wLabel] = matched;
-    }
-
-    return { pidToName, pidTimelines, whisperToPid };
-}
-
-function buildGroqPrompt(segments, emotionData = {}, emotionNames = {}) {
-    const { pidToName, pidTimelines, whisperToPid } = buildSpeakerLiveMap(segments, emotionData, emotionNames);
-
-    const hasLiveData = Object.keys(pidTimelines).length > 0;
-
-    const transcriptText = segments.map((s) => {
-        const segStart = s.start ?? 0;
-        const segEnd = s.end ?? (segStart + 5);
-        const whisperLabel = s.speaker || "Unknown";
-
-        const matchedPid = whisperToPid[whisperLabel] ?? null;
-
-        let liveTag = "";
-        if (matchedPid && pidTimelines[matchedPid]) {
-            const events = pidTimelines[matchedPid].filter((e) => e.tSec >= segStart && e.tSec <= segEnd);
-            if (events.length) {
-                liveTag = ` | live=[${events.map((e) =>
-                    `${e.label}(${Math.round(e.score * 100)}%,${e.modality}${e.anomaly ? ",anomaly" : ""})`
-                ).join("; ")}]`;
-            }
-        } else if (!matchedPid && hasLiveData) {
-
-            const allEvents = Object.entries(pidTimelines).flatMap(([pid, events]) =>
-                events
-                    .filter((e) => e.tSec >= segStart && e.tSec <= segEnd)
-                    .map((e) => `${pidToName[pid] || pid}:${e.label}(${Math.round(e.score * 100)}%,${e.modality})`)
-            );
-            if (allEvents.length) liveTag = ` | live_unmatched=[${allEvents.join("; ")}]`;
-        }
-
-        return `[${whisperLabel}] t=${Math.round(segStart)}s nlp_emotion=${s.emotion || "neutral"}${liveTag} | ${s.text}`;
-    }).join("\n");
-
-    const liveOverview = Object.entries(pidTimelines).map(([pid, events]) => {
-        if (!events.length) return null;
-        const name = pidToName[pid] || pid;
-        const counts = {};
-        events.forEach((e) => { counts[e.label] = (counts[e.label] || 0) + 1; });
-        const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([l, n]) => `${l}(${n}x)`).join(", ");
-        const matchedLabel = Object.entries(whisperToPid).find(([, p]) => p === pid)?.[0];
-        const matchNote = matchedLabel ? ` [matched to whisper speaker: ${matchedLabel}]` : " [unmatched — no whisper speaker found by name]";
-        return `  ${name}${matchNote}: ${top}`;
-    }).filter(Boolean).join("\n");
-
-    return `You are an expert meeting analyst with access to two independent emotion signals:
-1. nlp_emotion — inferred from speech content by Whisper NLP, one label per transcript segment.
-2. live=[] — real-time facial and audio emotion captured per participant during that time window.
-
-Speaker identity note: Whisper diarization labels (e.g. SPEAKER_00) have been name-matched to live emotion participants where possible. "live_unmatched" means the whisper speaker label could not be resolved to a specific participant by name — use context to reason about who is speaking.
-
-${hasLiveData ? `Live emotion overview per participant (full meeting):\n${liveOverview}\n` : "No live emotion data was captured for this meeting.\n"}
-Identify DISCREPANCIES where a participant's live captured emotion contradicts their spoken words or nlp_emotion — for example, agreeing verbally while showing anger or fear on camera.
-
-Transcript:
-${transcriptText}
-
-Return ONLY a raw JSON object. No markdown, no backticks, no explanation:
-{
-  "summary": "2-3 sentence overview of what the meeting was about",
-  "key_points": ["point 1", "point 2", "point 3"],
-  "insights": {
-    "dominant_emotion": "one of: happy, sad, anger, fear, surprise, disgust, neutral",
-    "emotion_distribution": { "neutral": 60, "happy": 25, "sad": 15 },
-    "top_topics": ["topic1", "topic2", "topic3", "topic4", "topic5"],
-    "speaker_stats": {
-      "SpeakerName": {
-        "turns": 3,
-        "word_count": 45,
-        "dominant_emotion": "neutral",
-        "live_dominant_emotion": "fear"
-      }
-    },
-    "emotional_moments": [
-      { "emotion": "happy", "text": "short quote from transcript", "start": 0 }
-    ],
-    "discrepancies": [
-      {
-        "participant": "Name",
-        "at_sec": 42,
-        "said": "short quote",
-        "nlp_emotion": "happy",
-        "live_emotion": "fear",
-        "modality": "face",
-        "note": "one sentence explaining the mismatch"
-      }
-    ],
-    "total_words": 100,
-    "speaking_pace_wpm": 120,
-    "total_duration_sec": 60
-  }
-}`;
-}
-
-export async function generateAiSummaryService(req) {
-    const idOrCode = String(req.params.id || "").trim();
-    if (!idOrCode) return { status: 400, body: { success: false, message: "id or meetingCode required" } };
-
-    const { secret, userId, secretHash } = resolveAuth(req);
-    if (!secret && !userId) return { status: 403, body: { success: false, message: "Not authorized" } };
-
-    if (await isAiSummaryRateLimited(userId)) {
-        return { status: 429, body: { success: false, message: "AI summary rate limit reached. Max 2 per 2 hours." } };
-    }
-
-    if (!GROQ_API_KEY) {
-        log.error("generateAiSummary: GROQ_API_KEY not configured");
-        return { status: 500, body: { success: false, message: "AI summary service not configured" } };
-    }
-
-    const isMongoId = /^[a-f\d]{24}$/i.test(idOrCode);
-    let doc = null;
-    if (isMongoId) doc = await findTranscriptById(idOrCode);
-    if (!doc) doc = await findTranscriptByCode(idOrCode.toUpperCase());
-    if (!doc) return { status: 404, body: { success: false, message: "Transcript not found" } };
-
-    if (!isAuthorized(doc, userId, secretHash)) {
-        return { status: 403, body: { success: false, message: "Not authorized" } };
-    }
-
-    const segments = doc.metadata?.segments;
-    if (!Array.isArray(segments) || segments.length === 0) {
-        return { status: 400, body: { success: false, message: "Transcript has no segments to analyze" } };
-    }
-
-    const emotionData = (req.body?.emotionData && typeof req.body.emotionData === "object" && !Array.isArray(req.body.emotionData)) ? req.body.emotionData : {};
-    const emotionNames = (req.body?.emotionNames && typeof req.body.emotionNames === "object" && !Array.isArray(req.body.emotionNames)) ? req.body.emotionNames : {};
-
-    try {
-        const groqRes = await fetch(GROQ_URL, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${GROQ_API_KEY}`,
-            },
-            body: JSON.stringify({
-                model: "llama-3.1-8b-instant",
-                messages: [{ role: "user", content: buildGroqPrompt(segments, emotionData, emotionNames) }],
-                temperature: 0.3,
-                max_tokens: 3000,
-                response_format: { type: "json_object" },
-            }),
-        });
-
-        if (!groqRes.ok) {
-            const errBody = await groqRes.json().catch(() => ({}));
-            const errMsg = errBody?.error?.message || groqRes.statusText || "Unknown error";
-            log.error("Groq API error", { status: groqRes.status, errMsg });
-            return { status: 502, body: { success: false, message: `AI provider error: ${groqRes.status}` } };
-        }
-
-        const groqData = await groqRes.json();
-        const raw = groqData.choices?.[0]?.message?.content ?? "";
-        let aiSummary;
-        try {
-            aiSummary = JSON.parse(raw);
-        } catch {
-            log.error("generateAiSummary: Groq returned invalid JSON", { raw: raw.slice(0, 200) });
-            return { status: 502, body: { success: false, message: "AI provider returned invalid response" } };
-        }
-
-        const { default: Transcript } = await import("../models/transcript.model.js");
-        const updated = await Transcript.findByIdAndUpdate(
-            doc._id,
-            { $set: { aiSummary } },
-            { new: true }
-        ).lean();
-
-        await Promise.all([
-            safeRedisDel(RKEYS.cacheById(String(doc._id))),
-            safeRedisDel(RKEYS.cacheByCode(String(doc.meetingCode))),
-        ]);
-
-        log.info("aiSummary generated and saved", { code: doc.meetingCode });
-        return { status: 200, body: { success: true, aiSummary, transcript: updated } };
-    } catch (err) {
-        log.error("generateAiSummary error", { err: err.message });
-        return { status: 500, body: { success: false, message: "Failed to generate AI summary" } };
-    }
-}
-
 export async function updateAiSummaryService(req) {
     const idOrCode = String(req.params.id || "").trim();
     if (!idOrCode) return { status: 400, body: { success: false, message: "id or meetingCode required" } };
@@ -379,42 +175,71 @@ export async function updateAiSummaryService(req) {
     const { secret, userId, secretHash } = resolveAuth(req);
     if (!secret && !userId) return { status: 403, body: { success: false, message: "Not authorized" } };
 
-    const aiSummary = req.body?.aiSummary;
-    if (!aiSummary || typeof aiSummary !== "object") {
-        return { status: 400, body: { success: false, message: "aiSummary object required" } };
+    // The client is untrusted: store a rebuilt, size-capped copy, never the raw body.
+    const clean = sanitizeClientSummary(req.body?.aiSummary);
+    if (!clean.ok) {
+        return { status: clean.status, body: { success: false, code: clean.code, message: clean.message } };
     }
 
-    if (await isAiSummaryRateLimited(userId)) {
-        return { status: 429, body: { success: false, message: "AI summary rate limit reached. Max 2 per 2 hours." } };
+    if (await isClientSummaryRateLimited(userId)) {
+        return { status: 429, body: { success: false, message: "Too many summary saves. Try again later." } };
     }
 
     try {
-        const isMongoId = /^[a-f\d]{24}$/i.test(idOrCode);
-        let doc = null;
-        if (isMongoId) doc = await findTranscriptById(idOrCode);
-        if (!doc) doc = await findTranscriptByCode(idOrCode.toUpperCase());
+        const doc = await findDocByIdOrCode(idOrCode);
         if (!doc) return { status: 404, body: { success: false, message: "Transcript not found" } };
 
         if (!isAuthorized(doc, userId, secretHash)) {
             return { status: 403, body: { success: false, message: "Not authorized" } };
         }
 
-        const { default: Transcript } = await import("../models/transcript.model.js");
-        const updated = await Transcript.findByIdAndUpdate(
-            doc._id,
-            { $set: { aiSummary } },
-            { new: true }
-        ).lean();
+        // A summary made on the device is allowed for confidential transcripts.
+        const updated = await updateTranscriptAiSummary(doc._id, clean.value);
 
-        await Promise.all([
-            safeRedisDel(RKEYS.cacheById(String(doc._id))),
-            safeRedisDel(RKEYS.cacheByCode(String(doc.meetingCode))),
-        ]);
+        await invalidateTranscriptCache(doc);
 
-        log.info("aiSummary saved", { code: doc.meetingCode });
-        return { status: 200, body: { success: true, transcript: updated } };
+        log.info("aiSummary saved", { code: doc.meetingCode, source: clean.value.provenance.source });
+        return { status: 200, body: { success: true, transcript: withPrivacy(updated) } };
     } catch (err) {
         log.error("updateAiSummary error", { err: err.message });
+        return { status: 500, body: { success: false, message: "Server error" } };
+    }
+}
+
+export async function updateTranscriptPrivacyService(req) {
+    const idOrCode = String(req.params.id || "").trim();
+    if (!idOrCode) return { status: 400, body: { success: false, message: "id or meetingCode required" } };
+
+    const { secret, userId, secretHash } = resolveAuth(req);
+    if (!secret && !userId) return { status: 403, body: { success: false, message: "Not authorized" } };
+
+    const privacy = req.body?.privacy;
+    if (!isValidPrivacy(privacy)) {
+        return { status: 400, body: { success: false, message: 'privacy must be "standard" or "confidential"' } };
+    }
+
+    try {
+        const doc = await findDocByIdOrCode(idOrCode);
+        if (!doc) return { status: 404, body: { success: false, message: "Transcript not found" } };
+
+        // Owner (account) or the host secret that created the transcript. Readers who were only
+        // granted access through an approved request cannot change it.
+        if (!isAuthorized(doc, userId, secretHash)) {
+            return { status: 403, body: { success: false, message: "Not authorized" } };
+        }
+
+        if (privacyOf(doc) !== privacy) {
+            await updateTranscriptPrivacy(doc._id, privacy);
+            await invalidateTranscriptCache(doc);
+            log.info("privacy updated", { code: doc.meetingCode, privacy });
+        }
+
+        return {
+            status: 200,
+            body: { success: true, privacy, transcriptId: String(doc._id), meetingCode: doc.meetingCode },
+        };
+    } catch (err) {
+        log.error("updateTranscriptPrivacy error", { err: err.message });
         return { status: 500, body: { success: false, message: "Server error" } };
     }
 }
@@ -584,7 +409,7 @@ export async function getTranscriptService(req) {
                 status: 200,
                 body: {
                     success: true,
-                    transcript: doc
+                    transcript: withPrivacy(doc)
                 }
             };
         }
@@ -638,7 +463,7 @@ export async function getTranscriptService(req) {
         return {
             status: 200,
             body: {
-                success: true, transcript: doc
+                success: true, transcript: withPrivacy(doc)
             }
         };
     } catch (err) {
@@ -737,7 +562,7 @@ export async function listTranscriptsService(req) {
         log.info("listTranscripts complete", { count: docs.length, dbMs: Date.now() - dbStart });
         return {
             status: 200, body: {
-                success: true, transcripts: docs
+                success: true, transcripts: docs.map(withPrivacy)
             }
         };
     } catch (err) {

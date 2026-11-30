@@ -243,6 +243,7 @@ export default function VideoMeet() {
   });
 
   const {
+    getLiveHistory,
     ensureSocket,
     getSocketForParticipant,
     releaseSocket: releaseEmotionSocket,
@@ -572,12 +573,12 @@ export default function VideoMeet() {
     if (endingMeeting) return;
     setEndingMeeting(true);
     try {
-      if (isHost) await endMeeting(emotionsMap);
+      if (isHost) await endMeeting(emotionsMap, { getLiveHistory });
       else await leaveCall();
     } finally {
       setEndingMeeting(false);
     }
-  }, [endingMeeting, isHost, endMeeting, leaveCall]);
+  }, [endingMeeting, isHost, endMeeting, leaveCall, getLiveHistory]);
 
   const handleToggleChat = useCallback(() => {
     if (isMobile) {
