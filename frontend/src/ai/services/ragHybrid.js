@@ -43,8 +43,8 @@ import { buildSelectPrompt, parseSelection, SELECT_CAPS } from "./ragSelectPromp
 import { createSessionStore } from "./ragSessions.js";
 import { RESULT_STATUS } from "./hybrid.js";
 
-// Limits are judgements, not measurements; tune them on the golden transcripts with the real on-device model
-// (docs/hybrid-rag-step3-notes.md). chunkChars is the size of one passage, the unit the model selects.
+// Limits are judgements, not measurements; tune them on the golden transcripts with the real on-device model.
+// chunkChars is the size of one passage, the unit the model selects.
 // selectChars is the budget for one selection request's excerpt list; a longer list is split into batches
 // (at most maxBatches, then the run is too long). finalK is the most passages read in full to answer, and
 // contextChars the budget for them. readAllChars: an on-device meeting whose passages total at most this many
