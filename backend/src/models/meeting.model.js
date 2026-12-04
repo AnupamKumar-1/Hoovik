@@ -319,10 +319,4 @@ meetingSchema.index({ ownerId: 1, createdAt: -1 });
 
 const Meeting = model("Meeting", meetingSchema);
 
-setInterval(() => {
-  Meeting.cleanupOldMeetings().catch((err) =>
-    console.error("Cleanup error:", err)
-  );
-}, 60 * 60 * 1000);
-
 export { Meeting };
