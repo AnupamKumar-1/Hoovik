@@ -9,7 +9,7 @@ import cookieParser from "cookie-parser";
 import passport from "passport";
 import "../config/passport.js";
 import "./models/user.model.js";
-import "./models/meeting.model.js";
+import { Meeting } from "./models/meeting.model.js";
 import "./models/transcriptRequest.model.js";
 import userRoutes from "./routes/users.routes.js";
 import roomsRoutes from "./routes/rooms.js";
@@ -86,6 +86,12 @@ const start = async () => {
     console.error("server: Redis connection failed —", err.message);
     process.exit(1);
   }
+
+  setInterval(() => {
+    Meeting.cleanupOldMeetings().catch((err) =>
+      console.error("Cleanup error:", err)
+    );
+  }, 60 * 60 * 1000);
 
   server.on("error", (err) => {
     console.error("server: HTTP server error —", err.message);
