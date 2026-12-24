@@ -22,22 +22,24 @@ export const API_BASE =
   import.meta.env.VITE_API_URL ||
   "http://localhost:8000/api/v1";
 
+const TURN_URLS = [
+  import.meta.env.VITE_TURN_URL_UDP,
+  import.meta.env.VITE_TURN_URL_80,
+  import.meta.env.VITE_TURN_URL_443,
+  import.meta.env.VITE_TURN_URL_443_TCP,
+  import.meta.env.VITE_TURN_URL_TLS,
+].filter(Boolean);
+
 export const ICE_CONFIG = {
   iceServers: [
-    {
-      urls: ["stun:stun.l.google.com:19302"],
-    },
-    {
-      urls: [
-        import.meta.env.VITE_TURN_URL_UDP,
-        import.meta.env.VITE_TURN_URL_80,
-        import.meta.env.VITE_TURN_URL_443,
-        import.meta.env.VITE_TURN_URL_443_TCP,
-        import.meta.env.VITE_TURN_URL_TLS,
-      ].filter(Boolean),
-      username: import.meta.env.VITE_TURN_USERNAME,
-      credential: import.meta.env.VITE_TURN_CREDENTIAL,
-    },
+    { urls: ["stun:stun.l.google.com:19302"] },
+    ...(TURN_URLS.length
+      ? [{
+          urls: TURN_URLS,
+          username: import.meta.env.VITE_TURN_USERNAME,
+          credential: import.meta.env.VITE_TURN_CREDENTIAL,
+        }]
+      : []),
   ],
 };
 
