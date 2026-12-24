@@ -115,6 +115,7 @@ export async function findMeetingsByUser(objectUserId, userId) {
     };
 
     return Meeting.find(query)
+        .select("-chat -hostSecretHash")
         .sort({ createdAt: -1 })
         .populate("host", HOST_POPULATE_FIELDS)
         .lean()

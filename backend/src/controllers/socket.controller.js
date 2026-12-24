@@ -22,6 +22,7 @@ import { startTimer, endTimer } from "../observability/latency/latency.service.j
 import { LATENCY_LABELS } from "../observability/latency/latency.constants.js";
 import fs from "fs";
 import { Meeting } from "../models/meeting.model.js";
+import { User } from "../models/user.model.js";
 
 const cfg = JSON.parse(
   fs.readFileSync(new URL("../config/config.json", import.meta.url))
@@ -160,13 +161,16 @@ export function connectToSocket(
   io.adapter(createAdapter(pubClient, subClient));
   _io = io;
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
     if (token && process.env.JWT_SECRET) {
       try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
         const verifiedId = decoded._id || decoded.sub || decoded.id;
-        if (verifiedId) socket.data.userId = String(verifiedId);
+        const user = verifiedId && await User.findById(verifiedId).select("tokenVersion").lean();
+        if (user && (decoded.tokenVersion ?? 0) === (user.tokenVersion ?? 0)) {
+          socket.data.userId = String(verifiedId);
+        }
       } catch {
       }
     }
@@ -176,10 +180,6 @@ export function connectToSocket(
 
   io.on("connection", (socket) => {
     log.info("connected", { socketId: socket.id });
-
-    socket.on("home-presence", ({ userId } = {}) => {
-      if (!socket.data.userId && userId) socket.data.userId = String(userId);
-    });
 
     socket.on("join-call", async (meetingCodeRaw, meta = {}) => {
       try {
