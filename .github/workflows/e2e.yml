@@ -20,6 +20,9 @@ jobs:
       MONGO_URI: mongodb://localhost:27017/hoovik_e2e
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: e2e-only-not-a-real-secret
+      CLOUD_NAME: e2e-dummy
+      CLOUD_API_KEY: e2e-dummy
+      CLOUD_SECRET: e2e-dummy
       VITE_SERVER_URL: http://localhost:8000
       VITE_API_URL: http://localhost:8000/api/v1
       VITE_SOCKET_URL: http://localhost:8000
