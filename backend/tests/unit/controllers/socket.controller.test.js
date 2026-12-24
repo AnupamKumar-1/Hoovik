@@ -34,6 +34,12 @@ const ioHolder = vi.hoisted(() => {
     return { instance: null, FakeIo };
 });
 
+vi.mock("../../../src/models/user.model.js", () => ({
+    User: {
+        findById: vi.fn(() => ({ select: () => ({ lean: async () => ({ tokenVersion: 0 }) }) })),
+    },
+}));
+
 vi.mock("socket.io", () => ({
     Server: vi.fn().mockImplementation((server, opts) => {
         const io = new ioHolder.FakeIo(server, opts);
@@ -181,9 +187,26 @@ describe("connectToSocket setup", () => {
         const socket = makeFakeSocket("auth-socket");
         socket.handshake = { auth: { token: "valid-token" } };
         const next = vi.fn();
-        io._middleware(socket, next);
+        await io._middleware(socket, next);
         expect(socket.data.userId).toBe("user-123");
         expect(next).toHaveBeenCalled();
+    });
+
+    it("ignores a token issued before a password change", async () => {
+        process.env.JWT_SECRET = "secret";
+        jwt.verify.mockReturnValue({ _id: "user-123", tokenVersion: -1 });
+        const { io } = setupConnection();
+        const socket = makeFakeSocket("auth-socket-stale");
+        socket.handshake = { auth: { token: "old-token" } };
+        const next = vi.fn();
+        await io._middleware(socket, next);
+        expect(socket.data.userId).toBeUndefined();
+        expect(next).toHaveBeenCalled();
+    });
+
+    it("does not accept a user id from home-presence", () => {
+        const { socket } = setupConnection();
+        expect(socket.handlers["home-presence"]).toBeUndefined();
     });
 
     it("does not throw and still calls next on invalid token", () => {
