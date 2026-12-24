@@ -1,0 +1,54 @@
+name: E2E
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    name: Meeting flows
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      MONGO_URI: mongodb://localhost:27017/hoovik_e2e
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: e2e-only-not-a-real-secret
+      VITE_SERVER_URL: http://localhost:8000
+      VITE_API_URL: http://localhost:8000/api/v1
+      VITE_SOCKET_URL: http://localhost:8000
+      VITE_SIGNALING_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Install
+        run: |
+          npm ci --prefix backend
+          npm ci --prefix frontend
+          npm ci --prefix e2e
+      - name: Browser
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+      - name: Test
+        working-directory: e2e
+        run: npx playwright test
+      - name: Summary
+        if: always()
+        working-directory: e2e
+        run: |
+          [ -f test-results/results.json ] || exit 0
+          jq -r '.stats | "## E2E results\n| Passed | Failed | Flaky | Skipped |\n|---|---|---|---|\n| \(.expected) | \(.unexpected) | \(.flaky) | \(.skipped) |"' test-results/results.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
