@@ -5,53 +5,78 @@ on:
   workflow_dispatch:
 
 jobs:
-  e2e:
-    name: Meeting flows
+  frontend-build:
+    name: Frontend build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    services:
-      mongo:
-        image: mongo:7
-        ports: ["27017:27017"]
-      redis:
-        image: redis:7-alpine
-        ports: ["6379:6379"]
-    env:
-      MONGO_URI: mongodb://localhost:27017/hoovik_e2e
-      REDIS_URL: redis://localhost:6379
-      JWT_SECRET: e2e-only-not-a-real-secret
-      CLOUD_NAME: e2e-dummy
-      CLOUD_API_KEY: e2e-dummy
-      CLOUD_SECRET: e2e-dummy
-      VITE_SERVER_URL: http://localhost:8000
-      VITE_API_URL: http://localhost:8000/api/v1
-      VITE_SOCKET_URL: http://localhost:8000
-      VITE_SIGNALING_URL: http://localhost:8000
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Install
-        run: |
-          npm ci --prefix backend
-          npm ci --prefix frontend
-          npm ci --prefix e2e
-      - name: Browser
+      - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend
+
+  backend-check:
+    name: Backend check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --prefix backend
+      - run: node --check backend/src/app.js
+
+  smoke-desktop:
+    name: Smoke desktop
+    needs: [frontend-build, backend-check]
+    uses: ./.github/workflows/e2e-run.yml
+    with:
+      id: smoke-desktop
+      args: --project=desktop --grep @smoke
+
+  smoke-mobile:
+    name: Smoke mobile
+    needs: [frontend-build, backend-check]
+    uses: ./.github/workflows/e2e-run.yml
+    with:
+      id: smoke-mobile
+      args: --project=mobile
+
+  meeting:
+    name: Meeting flow
+    needs: [smoke-desktop, smoke-mobile]
+    uses: ./.github/workflows/e2e-run.yml
+    with:
+      id: meeting
+      args: --project=desktop --grep-invert @smoke
+
+  report:
+    name: Report
+    needs: [smoke-desktop, smoke-mobile, meeting]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --prefix e2e
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: blob-*
+          path: e2e/all-blobs
+          merge-multiple: true
+      - name: Merge reports
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
-      - name: Test
-        working-directory: e2e
-        run: npx playwright test
+        run: npx playwright merge-reports --reporter=html,json ./all-blobs
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: results.json
       - name: Summary
-        if: always()
         working-directory: e2e
         run: |
-          [ -f test-results/results.json ] || exit 0
-          jq -r '.stats | "## E2E results\n| Passed | Failed | Flaky | Skipped |\n|---|---|---|---|\n| \(.expected) | \(.unexpected) | \(.flaky) | \(.skipped) |"' test-results/results.json >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v6
+          jq -r '.stats | "## E2E results\n| Passed | Failed | Flaky | Skipped |\n|---|---|---|---|\n| \(.expected) | \(.unexpected) | \(.flaky) | \(.skipped) |"' results.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
         with:
           name: playwright-report
           path: e2e/playwright-report/
