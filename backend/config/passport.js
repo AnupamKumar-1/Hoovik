@@ -32,10 +32,10 @@ passport.use(
       }
 
       const user = await User.findById(payload.sub)
-        .select("_id username name")
+        .select("_id username name tokenVersion")
         .lean();
 
-      if (!user) {
+      if (!user || (payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
         return done(null, false);
       }
 

@@ -1,5 +1,6 @@
 import express from "express";
 import multer from "multer";
+import rateLimit from "express-rate-limit";
 import { Blob } from "buffer";
 import { Meeting } from "../models/meeting.model.js";
 
@@ -28,18 +29,38 @@ function handleMulterError(err, _req, res, next) {
     next(err);
 }
 
-router.post(["/", "/process_meeting"], upload.any(), handleMulterError, async (req, res) => {
+const proxyLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error: "Too many requests" },
+});
+
+async function requireHostSecret(req, res, next) {
+    const meetingCode = String(req.query.meeting_code || "").trim().toUpperCase();
+    try {
+        if (!(await verifyProxyAuth(meetingCode, req.headers["x-host-secret"] || ""))) {
+            return res.status(403).json({ success: false, error: "Not authorized for this meeting" });
+        }
+        req.meetingCode = meetingCode;
+        next();
+    } catch (err) {
+        next(err);
+    }
+}
+
+router.post(["/", "/process_meeting"], proxyLimiter, requireHostSecret, upload.any(), handleMulterError, async (req, res) => {
     const tsServiceUrl = process.env.Ts_SERVICE_URL;
     if (!tsServiceUrl) {
         console.error("Proxy error: Ts_SERVICE_URL environment variable is not set");
         return res.status(503).json({ success: false, error: "Transcription service not configured (Ts_SERVICE_URL missing)" });
     }
 
-    const meetingCode = String(req.body?.meeting_code || req.body?.meetingCode || "").trim().toUpperCase();
-    const hostSecret = req.headers["x-host-secret"] || "";
+    const hostSecret = req.headers["x-host-secret"];
 
-    const authorized = await verifyProxyAuth(meetingCode, hostSecret);
-    if (!authorized) {
+    const bodyCodes = [req.body?.meeting_code, req.body?.meetingCode].filter(Boolean);
+    if (bodyCodes.some((code) => String(code).trim().toUpperCase() !== req.meetingCode)) {
         return res.status(403).json({ success: false, error: "Not authorized for this meeting" });
     }
 

@@ -222,8 +222,10 @@ export default function UserProfileModal({ onClose, userData, onProfileUpdate })
             const { ok, data } = await apiFetch("/users/profile/password", {
                 method: "PATCH",
                 body: JSON.stringify({ currentPassword, newPassword }),
+                credentials: "include",
             });
             if (ok) {
+                if (data.accessToken) localStorage.setItem("token", data.accessToken);
                 setCurrentPassword("");
                 setNewPassword("");
                 setConfirmPassword("");

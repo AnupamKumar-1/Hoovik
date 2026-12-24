@@ -12,6 +12,7 @@ const userScheme = new Schema(
         },
         bio: { type: String, default: "", maxlength: 280 },
         timezone: { type: String, default: "" },
+        tokenVersion: { type: Number, default: 0 },
     },
     { timestamps: true }
 );
