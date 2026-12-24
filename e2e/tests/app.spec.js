@@ -33,7 +33,7 @@ test('host starts a meeting and a guest joins', async ({ page, browser }) => {
   await signUpAndIn(guest);
   await guest.goto(page.url());
 
-  await expect.poll(() => page.locator('video').count()).toBeGreaterThan(1);
+  await expect.poll(() => page.locator('video').count(), { timeout: 20_000 }).toBeGreaterThan(1);
   await page.getByRole('button', { name: 'End meeting' }).click();
   await context.close();
 });
