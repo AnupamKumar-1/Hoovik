@@ -12,13 +12,13 @@ const MEETINGS_QUERY_LIMIT = cfg.user?.meetingsQueryLimit ?? 200;
 
 export async function findUserByUsername(username) {
     return User.findOne({ username: username.toLowerCase().trim() })
-        .select("_id username name password")
+        .select("_id username name password tokenVersion")
         .lean();
 }
 
 export async function findUserById(userId) {
     return User.findById(userId)
-        .select("_id username name bio timezone avatar email createdAt")
+        .select("_id username name bio timezone avatar email createdAt tokenVersion")
         .lean();
 }
 
@@ -88,10 +88,10 @@ export async function findUserWithPasswordById(userId) {
 export async function updateUserPassword(userId, hashedPassword) {
     return User.findByIdAndUpdate(
         userId,
-        { $set: { password: hashedPassword } },
+        { $set: { password: hashedPassword }, $inc: { tokenVersion: 1 } },
         { new: true }
     )
-        .select("_id")
+        .select("_id username name tokenVersion")
         .lean();
 }
 
@@ -154,27 +154,18 @@ export async function saveMeeting(meeting) {
 }
 
 export async function findMeetingsForUser(objectUserId, userId, mineOnly, limit) {
-    let filter = {};
+    let filter;
 
-    if (objectUserId && mineOnly) {
+    if (objectUserId) {
         filter = {
             $or: [
                 { ownerId: objectUserId },
                 { host: objectUserId },
                 { "participants.meta.userId": userId },
-            ],
-        };
-    } else if (objectUserId) {
-        filter = {
-            $or: [
-                { host: objectUserId },
-                { ownerId: objectUserId },
-                { "participants.meta.userId": userId },
-                { active: true },
             ],
         };
     } else {
-        filter = { active: true };
+        return [];
     }
 
     const projection = {

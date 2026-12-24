@@ -73,3 +73,14 @@ describe("passport jwt strategy", () => {
         });
     });
 });
+
+describe("passport jwt strategy after a password change", () => {
+    it("rejects access tokens with an old token version", async () => {
+        isTokenBlacklisted.mockResolvedValue(false);
+        User.findById.mockReturnValue({
+            select: () => ({ lean: () => Promise.resolve({ _id: "user-1", tokenVersion: 1 }) }),
+        });
+        const { user } = await runVerify(fakeReq("old-token"), { sub: "user-1", tokenVersion: 0 });
+        expect(user).toBe(false);
+    });
+});

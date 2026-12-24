@@ -360,7 +360,7 @@ export default function useMeetingLifecycle({
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
-        const resp = await fetch(TRANSCRIPT_ENDPOINT, {
+        const resp = await fetch(`${TRANSCRIPT_ENDPOINT}?meeting_code=${encodeURIComponent(code)}`, {
           method: "POST",
           headers: {
             "x-host-secret": hostSecret,

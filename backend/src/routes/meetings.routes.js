@@ -13,14 +13,6 @@ const router = Router();
 
 const jwtAuth = passport.authenticate("jwt", { session: false });
 
-const optionalAuth = (req, res, next) =>
-  passport.authenticate("jwt", { session: false }, (err, user) => {
-    if (err) return next(err);
-    if (user) req.user = user;
-    return next();
-  })(req, res, next);
-
-
 const safe = (fn, name = "handler") => async (req, res, next) => {
   console.debug(`[meetings] ${req.method} ${req.originalUrl} - query=${JSON.stringify(req.query)} bodyPresent=${!!req.body}`);
   try {
@@ -38,7 +30,7 @@ const safe = (fn, name = "handler") => async (req, res, next) => {
 };
 
 
-router.get("/", optionalAuth, safe(getMeetings, "getMeetings"));
+router.get("/", jwtAuth, safe(getMeetings, "getMeetings"));
 router.post("/", jwtAuth, safe(upsertMeeting, "upsertMeeting"));
 
 

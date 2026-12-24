@@ -111,7 +111,8 @@ const deleteAvatar = async (req, res) => {
 };
 
 const changePassword = async (req, res) => {
-  const { status, body } = await changePasswordService(req);
+  const { status, body, cookies } = await changePasswordService(req);
+  setRefreshCookie(res, cookies);
   return res.status(status).json(body);
 };
 

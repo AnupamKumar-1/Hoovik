@@ -132,12 +132,19 @@ function parseExpiresInToSeconds(expiresIn) {
     return value * (multipliers[unit] ?? 1);
 }
 
+function withoutFields(doc, ...fields) {
+    const plain = { ...(doc?.toObject?.() ?? doc) };
+    fields.forEach((field) => delete plain[field]);
+    return plain;
+}
+
 function issueTokens(user) {
     const payload = {
         _id: user._id.toString(),
         sub: user._id.toString(),
         username: user.username,
         name: user.name,
+        tokenVersion: user.tokenVersion ?? 0,
     };
     const accessToken = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
     const refreshToken = crypto.randomBytes(40).toString("hex");
@@ -246,6 +253,10 @@ export async function refreshTokenService(req) {
         }
 
         await safeRedisDel(RKEYS.refreshToken(token));
+
+        if ((stored.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+            return { status: httpStatus.UNAUTHORIZED, body: { success: false, message: "Invalid or expired refresh token." } };
+        }
 
         const { accessToken, refreshToken: newRefreshToken, payload } = issueTokens(user);
 
@@ -437,10 +448,6 @@ export async function addParticipantService(req) {
         const userId = getUserId(req.user);
         if (!userId) return { status: httpStatus.UNAUTHORIZED, body: { success: false, message: "Unauthorized. Missing user id." } };
 
-        // Guard ObjectId cast — if userId is somehow not a valid ObjectId string, don't crash
-        let objectUserId = null;
-        try { objectUserId = new mongoose.Types.ObjectId(userId); } catch { /* non-ObjectId userId, skip host assignment */ }
-
         const codeParam = (req.params?.code || req.body?.meeting_code || req.body?.meetingCode || "").toString().trim();
         if (!codeParam) return { status: httpStatus.BAD_REQUEST, body: { success: false, message: "Meeting code is required (param or body)." } };
 
@@ -480,16 +487,10 @@ export async function addParticipantService(req) {
             });
         }
 
-        // Only assign host/owner if not already set — never overwrite with a participant's id
-        if (objectUserId) {
-            if (!meeting.host) meeting.host = objectUserId;
-            if (!meeting.ownerId) meeting.ownerId = objectUserId;
-        }
-
         await meeting.save({ validateModifiedOnly: true });
 
         await batchDel(RKEYS.history(userId), RKEYS.meetingsList(userId, "true"), RKEYS.meetingsList(userId, "false"));
-        return { status: httpStatus.OK, body: { success: true, meeting } };
+        return { status: httpStatus.OK, body: { success: true, meeting: withoutFields(meeting, "hostSecretHash", "chat") } };
     } catch (error) {
         log.error("addParticipant error", { err: error.message, stack: error.stack });
         return { status: httpStatus.INTERNAL_SERVER_ERROR, body: { success: false, message: "Something went wrong." } };
@@ -551,7 +552,10 @@ export async function upsertMeetingService(req) {
 
         payload.hostInfo = { name: body.hostName || body.host_name || null, userId: userId || null };
 
-        const existing = await findMeetingByCode(meetingCode);
+        const existing = await findMeetingForParticipant(meetingCode);
+        if (existing && String(existing.ownerId || existing.host) !== String(userId)) {
+            return { status: 403, body: { success: false, message: "Not authorized for this meeting" } };
+        }
         let rawSecret = null;
         if (!existing) {
             rawSecret = crypto.randomBytes(32).toString("hex");
@@ -568,7 +572,7 @@ export async function upsertMeetingService(req) {
             status: 200,
             body: {
                 success: true,
-                meeting: saved,
+                meeting: withoutFields(saved, "hostSecretHash"),
                 ...(rawSecret ? { hostSecret: rawSecret } : {}),
             },
         };
@@ -783,10 +787,20 @@ export async function changePasswordService(req) {
         }
 
         const hashed = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
-        await updateUserPassword(userId, hashed);
+        const updated = await updateUserPassword(userId, hashed);
+        const { accessToken, refreshToken, payload } = issueTokens(updated);
+        await safeRedisSet(
+            RKEYS.refreshToken(refreshToken),
+            JSON.stringify(payload),
+            { EX: REFRESH_TOKEN_TTL_SEC }
+        );
 
         log.info("password changed", { userId });
-        return { status: 200, body: { success: true, message: "Password changed successfully." } };
+        return {
+            status: 200,
+            body: { success: true, message: "Password changed successfully.", accessToken },
+            cookies: { refreshToken: { value: refreshToken, ttlSec: REFRESH_TOKEN_TTL_SEC } },
+        };
     } catch (err) {
         log.error("changePassword error", { err: err.message });
         return { status: 500, body: { success: false, message: "Server error" } };
