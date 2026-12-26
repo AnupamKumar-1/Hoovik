@@ -8,6 +8,7 @@ import { POLICY_INFO } from "../ai/services/policy.js";
 import { formatTime } from "../ai/services/prepare.js";
 import { NOT_FOUND_TEXT } from "../ai/services/ragHybrid.js";
 import PrivacySelector from "./PrivacySelector.jsx";
+import { CHROME_HINT, isDesktopChrome } from "../ai/services/browser.js";
 import ConsentDialog from "./ConsentDialog.jsx";
 import ProvenanceBadge from "./ProvenanceBadge.jsx";
 import PrivacyReceipt from "./PrivacyReceipt.jsx";
@@ -191,12 +192,16 @@ export default function AskMeetingPanel({ transcripts = [], service }) {
             </div>
           </div>
 
+          {selectedId && !blocked && hasSegments && !isDesktopChrome() && (
+            <p className="hu-note hu-note--medium" style={{ padding: "0 16px" }}>{CHROME_HINT}</p>
+          )}
+
           {selectedId && !blocked && hasSegments && (
             <details style={{ padding: "8px 16px 0" }}>
               <summary style={{ fontSize: "0.74rem", color: "var(--text-2)", cursor: "pointer" }}>
                 Where answers are made: {POLICY_INFO[choice.policy]?.label}
               </summary>
-              <PrivacySelector value={choice.policy} onChange={setChosen} confidential={confidential} sensitivity={sensitivity} defaulted={choice.defaulted} disabled={busy || consent} />
+              <PrivacySelector value={choice.policy} onChange={setChosen} confidential={confidential} sensitivity={sensitivity} defaulted={choice.defaulted} disabled={busy || consent} browserHint={false} />
             </details>
           )}
 
