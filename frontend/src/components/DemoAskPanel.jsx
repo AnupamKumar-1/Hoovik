@@ -9,6 +9,7 @@ import { POLICY_INFO } from "../ai/services/policy.js";
 import { formatTime } from "../ai/services/prepare.js";
 import { NOT_FOUND_TEXT } from "../ai/services/ragHybrid.js";
 import PrivacySelector from "./PrivacySelector.jsx";
+import { CHROME_HINT, isDesktopChrome } from "../ai/services/browser.js";
 import ConsentDialog from "./ConsentDialog.jsx";
 import ProvenanceBadge from "./ProvenanceBadge.jsx";
 import PrivacyReceipt from "./PrivacyReceipt.jsx";
@@ -127,7 +128,7 @@ export default function DemoAskPanel({ transcriptId, segments, confidential = fa
           <summary>Where answers are made: <strong>{POLICY_INFO[choice.policy]?.label}</strong></summary>
           {policyOpen && (
             <div className="dm-chat-policy-body">
-              <PrivacySelector value={choice.policy} onChange={setChosen} confidential={confidential} sensitivity={sensitivity} defaulted={choice.defaulted} disabled={working} />
+              <PrivacySelector value={choice.policy} onChange={setChosen} confidential={confidential} sensitivity={sensitivity} defaulted={choice.defaulted} disabled={working} browserHint={false} />
             </div>
           )}
         </details>
@@ -137,6 +138,8 @@ export default function DemoAskPanel({ transcriptId, segments, confidential = fa
           </button>
         )}
       </div>
+
+      {!isDesktopChrome() && <p className="hu-note hu-note--medium">{CHROME_HINT}</p>}
 
       {confidential && (
         <p className="dm-lock" role="status">

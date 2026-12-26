@@ -1,20 +1,21 @@
 import React, { useId } from "react";
 import "../styles/hybrid-ui.css";
 import { POLICY_INFO } from "../ai/services/policy.js";
-import { POLICY_ORDER, isPolicySelectable } from "../ai/services/policyChoice.js";
+import { POLICY_ORDER, isPolicySelectable, suggestedPolicy } from "../ai/services/policyChoice.js";
 import { LEVELS } from "../ai/services/sensitivity.js";
-
-const RECOMMENDED = "ask-before-cloud";
+import { CHROME_HINT, isDesktopChrome } from "../ai/services/browser.js";
 
 /**
  * Where should the analysis run? One radio per policy, each with a plain-language description.
  * `confidential` disables every cloud-capable policy and says why. `sensitivity` and `defaulted` come
  * from the sensitivity check: they only explain the preselection, they never change the choice.
  */
-export default function PrivacySelector({ value, onChange, confidential = false, sensitivity = null, defaulted = false, disabled = false }) {
+export default function PrivacySelector({ value, onChange, confidential = false, sensitivity = null, defaulted = false, disabled = false, browserHint = true }) {
   const name = useId();
   const level = sensitivity?.level;
   const sensitive = level === LEVELS.MEDIUM || level === LEVELS.HIGH;
+  const chrome = isDesktopChrome();
+  const recommended = suggestedPolicy(chrome);
 
   return (
     <fieldset className="hu-selector" disabled={disabled}>
@@ -36,7 +37,7 @@ export default function PrivacySelector({ value, onChange, confidential = false,
               <span className="hu-option-text">
                 <span className="hu-option-title">
                   {info.label}
-                  {p === RECOMMENDED && !confidential && <span className="hu-tag">Suggested</span>}
+                  {p === recommended && !confidential && <span className="hu-tag">Suggested</span>}
                 </span>
                 <span className="hu-option-desc">{info.description}</span>
               </span>
@@ -44,6 +45,8 @@ export default function PrivacySelector({ value, onChange, confidential = false,
           );
         })}
       </div>
+
+      {browserHint && !chrome && <p className="hu-note hu-note--medium">{CHROME_HINT}</p>}
 
       {confidential && (
         <p className="hu-note hu-note--lock">This meeting is confidential, so it can only be analysed on this device.</p>

@@ -62,3 +62,18 @@ describe("PrivacySelector", () => {
     for (const r of screen.getAllByRole("radio")) expect(r).toBeDisabled();
   });
 });
+
+describe("PrivacySelector outside Chrome", () => {
+  it("suggests only Cloud and says to use Chrome", () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "userAgentData");
+    Object.defineProperty(navigator, "userAgentData", { configurable: true, value: { mobile: false, brands: [{ brand: "Microsoft Edge" }] } });
+    try {
+      render(<PrivacySelector value="cloud-only" onChange={() => {}} />);
+      expect(screen.getAllByText("Suggested")).toHaveLength(1);
+      expect(screen.getByRole("radio", { name: /^Cloud Suggested/ })).toBeChecked();
+      expect(screen.getByText("Use desktop Chrome for the on-device feature.")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(navigator, "userAgentData", original);
+    }
+  });
+});
