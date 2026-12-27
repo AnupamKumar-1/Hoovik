@@ -303,15 +303,30 @@ meetingSchema.statics.upsertByMeetingCode = async function (meetingCode, payload
   return doc;
 };
 
+// Only remove inactive, stale anonymous rooms; preserve meetings tied to any signed-in user.
 meetingSchema.statics.cleanupOldMeetings = async function (maxAgeHours = 24) {
   const cutoff = new Date(Date.now() - maxAgeHours * 60 * 60 * 1000);
   const result = await this.deleteMany({
     active: false,
     updatedAt: { $lt: cutoff },
+    ownerId: null,
+    host: null,
+    "hostInfo.userId": null,
+    participants: {
+      $not: {
+        $elemMatch: {
+          $or: [
+            { userId: { $exists: true, $nin: [null, ""] } },
+            { "meta.userId": { $exists: true, $nin: [null, ""] } },
+          ],
+        },
+      },
+    },
   });
   if (result.deletedCount > 0) {
-    console.log(`Cleaned up ${result.deletedCount} inactive meeting(s)`);
+    console.log(`Cleaned up ${result.deletedCount} inactive anonymous meeting(s)`);
   }
+  return result;
 };
 
 meetingSchema.index({ hostSecretHash: 1 });
